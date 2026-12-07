@@ -1,22 +1,26 @@
-import React, { useEffect } from "react";
+import React, { useEffect, lazy, Suspense } from "react";
 import Sidebar from "./Sidebar";
 import MessageContainer from "./MessageContainer";
 import CallModal from "./CallModal";
 import IncomingCallModal from "./IncomingCallModal";
 import MicPermissionPrompt from "./MicPermissionPrompt";
-import ReelsModal from "./ReelsModal";
-import CameraModal from "./CameraModal";
 import { useSelector, useDispatch } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import { openGroupCall } from "../redux/groupCallSlice";
 
+const ReelsModal = lazy(() => import("./ReelsModal"));
+const CameraModal = lazy(() => import("./CameraModal"));
+
 const HomePage = () => {
-  const { selectedUser, authUser } = useSelector((store) => store.user);
-  const { selectedGroup } = useSelector((store) => store.group);
+  const authUser = useSelector((store) => store.user.authUser);
+  const hasSelectedUser = useSelector((store) => Boolean(store.user.selectedUser));
+  const hasSelectedGroup = useSelector((store) => Boolean(store.group.selectedGroup));
+  const isReelsOpen = useSelector((store) => Boolean(store.reel.isReelsOpen));
+  const isCameraOpen = useSelector((store) => Boolean(store.camera.isCameraOpen));
   const navigate = useNavigate();
   const dispatch = useDispatch();
 
-  const hasActiveChat = Boolean(selectedUser || selectedGroup);
+  const hasActiveChat = hasSelectedUser || hasSelectedGroup;
 
   useEffect(() => {
     if (!authUser) {
@@ -73,11 +77,18 @@ const HomePage = () => {
         <CallModal />
         <IncomingCallModal />
 
-        {/* Instagram/Snapchat Reels Modal */}
-        <ReelsModal />
+        {/* Lazy-loaded Heavy Modals (Reels + Camera) */}
+        {isReelsOpen && (
+          <Suspense fallback={null}>
+            <ReelsModal />
+          </Suspense>
+        )}
 
-        {/* Live Camera Viewfinder & Photo Capture Modal */}
-        <CameraModal />
+        {isCameraOpen && (
+          <Suspense fallback={null}>
+            <CameraModal />
+          </Suspense>
+        )}
       </div>
     </div>
   );

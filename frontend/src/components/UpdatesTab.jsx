@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useCallback } from "react";
 import {
   IoAdd,
   IoCamera,
@@ -50,6 +50,7 @@ const UpdatesTab = ({ onOpenUpload }) => {
   const [showSearch, setShowSearch] = useState(false);
   const [statusSearch, setStatusSearch] = useState("");
   const [showQuickMenu, setShowQuickMenu] = useState(false);
+  const [statusError, setStatusError] = useState("");
 
   // Real-time listener for incoming statuses, views, reactions & deletions
   useEffect(() => {
@@ -90,32 +91,41 @@ const UpdatesTab = ({ onOpenUpload }) => {
     };
   }, [socket, authUser?._id, dispatch]);
 
-  // Fetch all statuses from backend
-  useEffect(() => {
-    const fetchStatuses = async () => {
-      try {
-        dispatch(setStatusLoading(true));
-        const res = await axios.get(`${BASE_URL}/api/v1/status/all`, {
-          withCredentials: true,
-        });
-        if (res.data?.success) {
-          dispatch(
-            setStatuses({
-              myStatuses: res.data.myStatuses,
-              otherStatuses: res.data.otherStatuses,
-              allStatuses: res.data.allStatuses,
-            })
-          );
-        }
-      } catch (err) {
-        console.error("Error fetching statuses:", err);
-      } finally {
-        dispatch(setStatusLoading(false));
+  const fetchStatuses = useCallback(async () => {
+    try {
+      setStatusError("");
+      dispatch(setStatusLoading(true));
+      const res = await axios.get(`${BASE_URL}/api/v1/status/all`, {
+        withCredentials: true,
+      });
+      if (res.data?.success) {
+        dispatch(
+          setStatuses({
+            myStatuses: res.data.myStatuses,
+            otherStatuses: res.data.otherStatuses,
+            allStatuses: res.data.allStatuses,
+          })
+        );
       }
-    };
-
-    fetchStatuses();
+    } catch (err) {
+      console.error("Error fetching statuses:", err);
+      setStatusError(err?.response?.data?.message || "Couldn't load friend updates.");
+    } finally {
+      dispatch(setStatusLoading(false));
+    }
   }, [dispatch]);
+
+  // Fetch all statuses from backend & re-sync on socket reconnect
+  useEffect(() => {
+    fetchStatuses();
+
+    if (socket) {
+      socket.on("connect", fetchStatuses);
+      return () => {
+        socket.off("connect", fetchStatuses);
+      };
+    }
+  }, [fetchStatuses, socket]);
 
   const handleOpenStatus = (statusList, index) => {
     dispatch(setSelectedStatus(statusList[index]));
@@ -451,9 +461,30 @@ const UpdatesTab = ({ onOpenUpload }) => {
         </div>
 
         {loading && otherStatuses.length === 0 ? (
-          <div className="flex items-center justify-center py-6 text-xs text-[#64748b]">
-            <div className="w-4 h-4 border-2 border-[#2563eb] border-t-transparent rounded-full animate-spin mr-2" />
-            <span>Loading updates...</span>
+          <div className="space-y-2 py-1" aria-label="Loading updates">
+            {[0, 1, 2].map((i) => (
+              <div
+                key={i}
+                className="flex items-center gap-3 p-2.5 rounded-2xl bg-white border border-blue-50 animate-pulse"
+              >
+                <div className="w-11 h-11 rounded-full bg-slate-200 shrink-0" />
+                <div className="flex-1 space-y-1.5">
+                  <div className="h-3 bg-slate-200 rounded w-1/2" />
+                  <div className="h-2.5 bg-slate-100 rounded w-1/3" />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : statusError && otherStatuses.length === 0 ? (
+          <div className="p-4 bg-red-50 rounded-2xl border border-red-200 text-center space-y-2">
+            <p className="text-xs font-semibold text-red-700">{statusError}</p>
+            <button
+              type="button"
+              onClick={fetchStatuses}
+              className="px-3 py-1 rounded-lg bg-[#2563eb] hover:bg-[#1d4ed8] text-white text-xs font-semibold transition cursor-pointer"
+            >
+              Retry
+            </button>
           </div>
         ) : groupedOtherUsers.length === 0 ? (
           <div className="p-4 bg-white rounded-2xl border border-blue-100 text-center text-xs text-[#64748b] shadow-xs">

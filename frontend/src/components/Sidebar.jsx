@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, lazy, Suspense } from "react";
 import {
   IoSearchOutline,
   IoClose,
@@ -19,14 +19,6 @@ import {
   IoChatbubbleEllipses,
 } from "react-icons/io5";
 import OtherUsers from "./OtherUsers";
-import FriendRequestsModal from "./FriendRequestsModal";
-import AddFriendModal from "./AddFriendModal";
-import ProfileModal from "./ProfileModal";
-import CallsModal from "./CallsModal";
-import UpdatesTab from "./UpdatesTab";
-import UploadStatusModal from "./UploadStatusModal";
-import StatusViewerModal from "./StatusViewerModal";
-import CreateGroupModal from "./CreateGroupModal";
 import { IoPencil, IoCamera } from "react-icons/io5";
 import axios from "axios";
 import toast from "react-hot-toast";
@@ -42,12 +34,22 @@ import { setIsCreateGroupOpen, setSelectedGroup } from "../redux/groupSlice";
 import { getAvatarUrl, handleImageError } from "../utils/avatar";
 import { META_AI_USER, MetaAiRing } from "../utils/metaAi";
 import { BASE_URL } from "../config/api";
+import { clearAccessToken, getAccessToken } from "../utils/authTokenStore";
 import useFriendRequests from "../hooks/useFriendRequests";
 import {
   getNotificationPermission,
   requestNotificationPermission,
   triggerMessageNotification,
 } from "../utils/notificationService";
+
+const FriendRequestsModal = lazy(() => import("./FriendRequestsModal"));
+const AddFriendModal = lazy(() => import("./AddFriendModal"));
+const ProfileModal = lazy(() => import("./ProfileModal"));
+const CallsModal = lazy(() => import("./CallsModal"));
+const UpdatesTab = lazy(() => import("./UpdatesTab"));
+const UploadStatusModal = lazy(() => import("./UploadStatusModal"));
+const StatusViewerModal = lazy(() => import("./StatusViewerModal"));
+const CreateGroupModal = lazy(() => import("./CreateGroupModal"));
 
 const Sidebar = () => {
   const [search, setSearch] = useState("");
@@ -65,12 +67,16 @@ const Sidebar = () => {
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isCallsModalOpen, setIsCallsModalOpen] = useState(false);
 
-  const { authUser, selectedUser, friendRequests, userStatuses } = useSelector(
-    (store) => store.user
-  );
-  const { socket } = useSelector((store) => store.socket);
-  const { allStatuses, isUploadOpen } = useSelector((store) => store.status);
-  const { isReelsOpen } = useSelector((store) => store.reel);
+  const authUser = useSelector((store) => store.user.authUser);
+  const selectedUser = useSelector((store) => store.user.selectedUser);
+  const friendRequests = useSelector((store) => store.user.friendRequests);
+  const userStatuses = useSelector((store) => store.user.userStatuses);
+  const socket = useSelector((store) => store.socket.socket);
+  const allStatuses = useSelector((store) => store.status.allStatuses);
+  const isUploadOpen = useSelector((store) => store.status.isUploadOpen);
+  const isStatusViewerOpen = useSelector((store) => store.status.isViewerOpen);
+  const isCreateGroupOpen = useSelector((store) => store.group.isCreateGroupOpen);
+  const isReelsOpen = useSelector((store) => store.reel.isReelsOpen);
   const unreadCounts = useSelector((store) => store.message?.unreadCounts || {});
   const totalUnreadCount = Object.values(unreadCounts).reduce(
     (acc, count) => acc + (count || 0),
@@ -121,14 +127,24 @@ const Sidebar = () => {
 
   const logoutHandler = async () => {
     try {
-      await axios.get(`${BASE_URL}/api/v1/user/logout`);
+      if (authUser?._id !== "demo-user-me") {
+        const token = getAccessToken();
+        await axios.post(
+          `${BASE_URL}/api/v1/user/logout`,
+          {},
+          {
+            headers: {
+              "X-Requested-With": "XMLHttpRequest",
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            withCredentials: true,
+          }
+        );
+      }
     } catch (error) {
       console.log("Backend logout error:", error);
     } finally {
-      try {
-        localStorage.removeItem("token");
-        localStorage.removeItem("chat-user");
-      } catch (e) {}
+      clearAccessToken({ broadcast: true });
       dispatch(setAuthUser(null));
       dispatch(setSelectedUser(null));
       navigate("/login");
@@ -217,16 +233,25 @@ const Sidebar = () => {
       </div>
 
       {/* Top Header matching screenshot */}
-      <div className="px-3 sm:px-4 pt-3 pb-2.5 flex items-center justify-between gap-2 shrink-0 border-b border-[#18233c]/60 z-20 relative">
+      <div className="px-2.5 lg:px-4 pt-3 pb-2.5 flex items-center justify-between gap-1.5 lg:gap-2 shrink-0 border-b border-[#18233c]/60 z-20 relative">
         {/* IRSHAD • Official Messenger Branding */}
         <div
+          role="button"
+          tabIndex={0}
           onClick={() => setIsProfileModalOpen(true)}
-          className="flex flex-col cursor-pointer group select-none py-0.5 min-w-0"
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              setIsProfileModalOpen(true);
+            }
+          }}
+          aria-label="Open profile settings"
+          className="flex flex-col cursor-pointer group select-none py-0.5 min-w-0 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 rounded-lg"
           title="IRSHAD • Official Messenger (Tap to view profile)"
         >
-          <div className="flex items-center gap-1.5 sm:gap-2 leading-none">
+          <div className="flex items-center gap-1 lg:gap-2 leading-none">
             <span
-              className="font-signature text-[28px] sm:text-4xl text-white font-normal tracking-wide inline-block truncate"
+              className="font-signature text-[24px] lg:text-[34px] text-white font-normal tracking-wide inline-block truncate"
               style={{
                 textShadow: "0 0 16px rgba(255,255,255,0.45), 0 0 25px rgba(59,130,246,0.6)",
               }}
@@ -240,9 +265,9 @@ const Sidebar = () => {
               ✓
             </span>
           </div>
-          <div className="flex items-center gap-1 sm:gap-1.5 mt-1 leading-none">
-            <IoShieldCheckmark size={12} className="text-[#38bdf8] shrink-0" />
-            <span className="text-[11px] sm:text-[12px] font-medium text-[#60a5fa] tracking-wide truncate">
+          <div className="flex items-center gap-1 lg:gap-1.5 mt-0.5 leading-tight">
+            <IoShieldCheckmark size={11} className="text-[#38bdf8] shrink-0" />
+            <span className="text-[10px] lg:text-[12px] font-medium text-[#60a5fa] tracking-tight lg:tracking-wide whitespace-nowrap leading-tight pb-0.5">
               Official Messenger
             </span>
           </div>
@@ -255,7 +280,9 @@ const Sidebar = () => {
 
           {/* Camera Button */}
           <button
+            type="button"
             onClick={() => dispatch(openCamera())}
+            aria-label="Open camera"
             className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-[#0d1629]/80 hover:bg-[#1a284a] border border-[#1d2b4f] text-white flex items-center justify-center transition active:scale-95 shadow-xs shrink-0"
             title="Camera"
           >
@@ -265,7 +292,10 @@ const Sidebar = () => {
           {/* Three Dots Menu Button */}
           <div className="relative shrink-0">
             <button
+              type="button"
               onClick={() => setShowMenuDropdown(!showMenuDropdown)}
+              aria-label="More options"
+              aria-expanded={showMenuDropdown}
               className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-[#0d1629]/80 hover:bg-[#1a284a] border border-[#1d2b4f] text-white flex items-center justify-center transition active:scale-95 shadow-xs"
               title="More options"
             >
@@ -406,12 +436,20 @@ const Sidebar = () => {
 
       {/* 2 & 3 & 4. Conditional Main Body: Updates Tab vs Chats Tab */}
       {activeBottomTab === "updates" ? (
-        <UpdatesTab
-          onOpenUpload={(type = "image") => {
-            setStatusUploadType(type);
-            setIsUploadStatusOpen(true);
-          }}
-        />
+        <Suspense
+          fallback={
+            <div className="flex-1 flex items-center justify-center text-xs text-[#8ea2c6]">
+              Loading updates...
+            </div>
+          }
+        >
+          <UpdatesTab
+            onOpenUpload={(type = "image") => {
+              setStatusUploadType(type);
+              setIsUploadStatusOpen(true);
+            }}
+          />
+        </Suspense>
       ) : (
         <>
           {/* "Ask Meta AI or Search" Pill Input matching screenshot */}
@@ -422,6 +460,7 @@ const Sidebar = () => {
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 type="text"
+                aria-label="Ask Meta AI or search conversations"
                 placeholder="Ask Meta AI or Search..."
                 className="w-full bg-transparent text-sm text-[#e2e8f0] placeholder-[#64748b] outline-none border-none focus:outline-none focus:ring-0 leading-normal"
               />
@@ -429,14 +468,17 @@ const Sidebar = () => {
                 <button
                   type="button"
                   onClick={() => setSearch("")}
-                  className="w-6 h-6 rounded-full bg-[#1e293b] hover:bg-[#334155] text-gray-300 hover:text-white flex items-center justify-center transition ml-1 shrink-0"
+                  aria-label="Clear search"
+                  className="w-7 h-7 rounded-full bg-[#1e293b] hover:bg-[#334155] text-gray-300 hover:text-white flex items-center justify-center transition ml-1 shrink-0 cursor-pointer"
                 >
                   <IoClose size={15} />
                 </button>
               ) : (
                 <button
+                  type="button"
                   onClick={openMetaAi}
-                  className="ml-1 shrink-0 active:scale-95 transition"
+                  aria-label="Ask Meta AI"
+                  className="ml-1 shrink-0 active:scale-95 transition cursor-pointer"
                   title="Ask Meta AI"
                 >
                   <MetaAiRing size="w-6 h-6" />
@@ -591,21 +633,27 @@ const Sidebar = () => {
       ) : null}
 
       {/* 6. Floating Glassmorphic Bottom Navigation Dock matching screenshot */}
-      <div className="mx-2 sm:mx-3 mb-2 pb-[env(safe-area-inset-bottom)] rounded-3xl bg-[#080d1e]/95 backdrop-blur-xl border border-[#1a2748] min-h-[64px] px-1 sm:px-2 py-1 grid grid-cols-5 items-center shrink-0 select-none z-20 shadow-[0_0_30px_rgba(0,0,0,0.85)]">
+      <nav
+        aria-label="Primary navigation"
+        className="mx-2 sm:mx-3 mb-2 pb-[env(safe-area-inset-bottom)] rounded-3xl bg-[#080d1e]/95 backdrop-blur-xl border border-[#1a2748] min-h-[64px] px-1 sm:px-1.5 py-1 grid grid-cols-5 items-center shrink-0 select-none z-20 shadow-[0_0_30px_rgba(0,0,0,0.85)]"
+      >
         {/* Chats Tab */}
         <button
+          type="button"
           onClick={() => setActiveBottomTab("chats")}
-          className="flex flex-col items-center justify-center cursor-pointer transition active:scale-95 relative min-w-0"
+          aria-label="Chats"
+          aria-current={activeBottomTab === "chats" ? "page" : undefined}
+          className="flex flex-col items-center justify-center min-h-[44px] w-full cursor-pointer transition active:scale-95 relative min-w-0"
         >
           <div
-            className={`px-2.5 sm:px-4 py-1.5 rounded-2xl flex flex-col items-center justify-center transition-all relative max-w-full ${
+            className={`px-2 lg:px-3.5 py-1.5 rounded-2xl flex flex-col items-center justify-center transition-all relative max-w-full ${
               activeBottomTab === "chats"
                 ? "bg-gradient-to-r from-[#1d4ed8] to-[#2563eb] text-white shadow-[0_0_18px_rgba(37,99,235,0.6)]"
                 : "text-[#64748b] hover:text-[#cbd5e1]"
             }`}
           >
             <IoChatbubbleEllipses size={19} />
-            <span className="text-[10px] sm:text-[11px] font-bold mt-0.5 leading-none truncate max-w-full">Chats</span>
+            <span className="text-[10px] sm:text-[11px] font-bold mt-0.5 leading-none whitespace-nowrap">Chats</span>
             {totalUnreadCount > 0 && activeBottomTab !== "chats" && (
               <span className="absolute -top-1 -right-1 bg-[#22c55e] text-[#050814] text-[10px] font-black px-1.5 min-w-[17px] h-4 rounded-full flex items-center justify-center shadow">
                 {totalUnreadCount > 99 ? "99+" : totalUnreadCount}
@@ -616,11 +664,14 @@ const Sidebar = () => {
 
         {/* Updates Tab */}
         <button
+          type="button"
           onClick={() => setActiveBottomTab("updates")}
-          className="flex flex-col items-center justify-center cursor-pointer transition active:scale-95 relative min-w-0"
+          aria-label="Updates"
+          aria-current={activeBottomTab === "updates" ? "page" : undefined}
+          className="flex flex-col items-center justify-center min-h-[44px] w-full cursor-pointer transition active:scale-95 relative min-w-0"
         >
           <div
-            className={`px-1.5 sm:px-3 py-1 rounded-2xl flex flex-col items-center justify-center transition-all max-w-full ${
+            className={`px-1.5 sm:px-2.5 py-1 rounded-2xl flex flex-col items-center justify-center transition-all max-w-full ${
               activeBottomTab === "updates"
                 ? "bg-[#111c3a] border border-blue-500/40"
                 : ""
@@ -646,15 +697,17 @@ const Sidebar = () => {
 
         {/* Dedicated Reels Tab */}
         <button
+          type="button"
           onClick={() => dispatch(setIsReelsOpen(true))}
-          className="flex flex-col items-center justify-center gap-1 cursor-pointer transition active:scale-95 relative px-1 py-1 text-[#64748b] hover:text-[#cbd5e1] min-w-0"
+          aria-label="Reels"
+          className="flex flex-col items-center justify-center gap-1 min-h-[44px] w-full cursor-pointer transition active:scale-95 relative px-1 py-1 text-[#64748b] hover:text-[#cbd5e1] min-w-0"
         >
           <IoFilmOutline
             size={19}
             className={isReelsOpen ? "text-pink-400" : "text-[#64748b]"}
           />
           <span
-            className={`text-[10px] sm:text-[11px] truncate max-w-full leading-none ${
+            className={`text-[10px] sm:text-[11px] whitespace-nowrap leading-none ${
               isReelsOpen ? "font-bold text-pink-400" : "font-medium text-[#64748b]"
             }`}
           >
@@ -662,13 +715,15 @@ const Sidebar = () => {
           </span>
         </button>
 
-        {/* Communities / Friends Tab */}
+        {/* Friend Requests Tab */}
         <button
+          type="button"
           onClick={() => {
             setActiveBottomTab("communities");
             setIsRequestsModalOpen(true);
           }}
-          className="flex flex-col items-center justify-center gap-1 cursor-pointer transition active:scale-95 relative px-1 py-1 text-[#64748b] hover:text-[#cbd5e1] min-w-0"
+          aria-label={`Friend requests${pendingReceivedCount > 0 ? ` (${pendingReceivedCount} pending)` : ""}`}
+          className="flex flex-col items-center justify-center gap-1 min-h-[44px] w-full cursor-pointer transition active:scale-95 relative px-1 py-1 text-[#64748b] hover:text-[#cbd5e1] min-w-0"
         >
           <div className="relative">
             <IoPeople
@@ -682,67 +737,79 @@ const Sidebar = () => {
             )}
           </div>
           <span
-            className={`text-[10px] sm:text-[11px] truncate max-w-full leading-none ${
+            className={`text-[10px] sm:text-[11px] whitespace-nowrap leading-none ${
               activeBottomTab === "communities"
                 ? "font-bold text-white"
                 : "font-medium text-[#64748b]"
             }`}
           >
-            Groups
+            Requests
           </span>
         </button>
 
         {/* Calls Tab */}
         <button
+          type="button"
           onClick={() => setIsCallsModalOpen(true)}
-          className="flex flex-col items-center justify-center gap-1 cursor-pointer transition active:scale-95 relative px-1 py-1 text-[#64748b] hover:text-[#cbd5e1] min-w-0"
+          aria-label="Calls"
+          className="flex flex-col items-center justify-center gap-1 min-h-[44px] w-full cursor-pointer transition active:scale-95 relative px-1 py-1 text-[#64748b] hover:text-[#cbd5e1] min-w-0"
         >
           <IoCallOutline size={19} />
-          <span className="text-[10px] sm:text-[11px] font-medium text-[#64748b] truncate max-w-full leading-none">
+          <span className="text-[10px] sm:text-[11px] font-medium text-[#64748b] whitespace-nowrap leading-none">
             Calls
           </span>
         </button>
-      </div>
+      </nav>
 
-      {/* Modals */}
-      <FriendRequestsModal
-        isOpen={isRequestsModalOpen}
-        onClose={() => setIsRequestsModalOpen(false)}
-        onOpenAddModal={() => setIsAddModalOpen(true)}
-        hookActions={friendHookActions}
-      />
+      {/* Modals (lazy-loaded on demand) */}
+      <Suspense fallback={null}>
+        {isRequestsModalOpen && (
+          <FriendRequestsModal
+            isOpen={isRequestsModalOpen}
+            onClose={() => setIsRequestsModalOpen(false)}
+            onOpenAddModal={() => setIsAddModalOpen(true)}
+            hookActions={friendHookActions}
+          />
+        )}
 
-      <AddFriendModal
-        isOpen={isAddModalOpen}
-        onClose={() => setIsAddModalOpen(false)}
-        hookActions={friendHookActions}
-      />
+        {isAddModalOpen && (
+          <AddFriendModal
+            isOpen={isAddModalOpen}
+            onClose={() => setIsAddModalOpen(false)}
+            hookActions={friendHookActions}
+          />
+        )}
 
-      <ProfileModal
-        isOpen={isProfileModalOpen}
-        onClose={() => setIsProfileModalOpen(false)}
-      />
+        {isProfileModalOpen && (
+          <ProfileModal
+            isOpen={isProfileModalOpen}
+            onClose={() => setIsProfileModalOpen(false)}
+          />
+        )}
 
-      <CallsModal
-        isOpen={isCallsModalOpen}
-        onClose={() => setIsCallsModalOpen(false)}
-        onOpenAddModal={() => setIsAddModalOpen(true)}
-      />
+        {isCallsModalOpen && (
+          <CallsModal
+            isOpen={isCallsModalOpen}
+            onClose={() => setIsCallsModalOpen(false)}
+            onOpenAddModal={() => setIsAddModalOpen(true)}
+          />
+        )}
 
-      {/* WhatsApp Status Modals */}
-      <UploadStatusModal
-        isOpen={isUploadStatusOpen || isUploadOpen}
-        initialType={statusUploadType}
-        onClose={() => {
-          setIsUploadStatusOpen(false);
-          dispatch(setIsUploadOpen(false));
-        }}
-      />
+        {(isUploadStatusOpen || isUploadOpen) && (
+          <UploadStatusModal
+            isOpen={isUploadStatusOpen || isUploadOpen}
+            initialType={statusUploadType}
+            onClose={() => {
+              setIsUploadStatusOpen(false);
+              dispatch(setIsUploadOpen(false));
+            }}
+          />
+        )}
 
-      <StatusViewerModal statuses={allStatuses} />
+        {isStatusViewerOpen && <StatusViewerModal statuses={allStatuses} />}
 
-      {/* WhatsApp Create Group Modal */}
-      <CreateGroupModal />
+        {isCreateGroupOpen && <CreateGroupModal />}
+      </Suspense>
     </div>
   );
 };

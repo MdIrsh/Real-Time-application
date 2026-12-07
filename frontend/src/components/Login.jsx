@@ -5,16 +5,24 @@ import axios from "axios";
 import {useDispatch} from "react-redux"
 import { setAuthUser } from "../redux/userSlice";
 import { BASE_URL } from "../config/api";
+import { setAccessToken } from "../utils/authTokenStore";
+import { IoEyeOutline, IoEyeOffOutline } from "react-icons/io5";
 
 const Login = () => {
   const [user, setUser] = useState({
     username: "",
     password: "",
   });
-  const dispatch=useDispatch();
-const navigate=useNavigate();
-  const onSubmitHandler =async (e) => {
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [formError, setFormError] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const dispatch = useDispatch();
+  const navigate = useNavigate();
+  const onSubmitHandler = async (e) => {
     e.preventDefault();
+    if (isSubmitting) return;
+    setFormError("");
+    setIsSubmitting(true);
     try {
       const res = await axios.post(
         `${BASE_URL}/api/v1/user/login`,
@@ -26,20 +34,29 @@ const navigate=useNavigate();
           withCredentials: true,
         }
       );
-      if (res.data?.token) {
-        localStorage.setItem("token", res.data.token);
+      if (res.data?.accessToken) {
+        setAccessToken(res.data.accessToken, {
+          broadcastUser: res.data,
+          broadcast: true,
+        });
       }
       dispatch(setAuthUser(res.data));
+      setUser({
+        username: "",
+        password: "",
+      });
       toast.success("Login successful!");
       navigate("/");
     } catch (error) {
-      toast.error(error?.response?.data?.message || "Backend offline. Use 'Explore Demo Account' below to test!");
+      const msg =
+        error?.response?.data?.message ||
+        "Unable to sign in. Check credentials or use Explore Demo Account.";
+      setFormError(msg);
+      toast.error(msg);
       console.log(error);
+    } finally {
+      setIsSubmitting(false);
     }
-    setUser({
-      username: "",
-      password: ""
-    });
   };
 
   const demoLoginHandler = () => {
@@ -75,31 +92,65 @@ const navigate=useNavigate();
           <p className="text-xs text-gray-500">Sign in to your private real-time messenger</p>
         </div>
         <form onSubmit={onSubmitHandler} className="space-y-4">
+          {formError && (
+            <div
+              role="alert"
+              className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700"
+            >
+              {formError}
+            </div>
+          )}
           <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">
+            <label
+              htmlFor="login-username"
+              className="block text-xs font-semibold text-gray-700 mb-1"
+            >
               Username
             </label>
             <input
+              id="login-username"
               value={user.username}
-              onChange={(e) => setUser({ ...user, username: e.target.value })}
+              onChange={(e) => {
+                if (formError) setFormError("");
+                setUser({ ...user, username: e.target.value });
+              }}
               className="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 !bg-white !text-[#111b21] text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/40 focus:border-emerald-500 transition-all"
               type="text"
+              autoComplete="username"
               placeholder="Enter your username"
               required
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">
+            <label
+              htmlFor="login-password"
+              className="block text-xs font-semibold text-gray-700 mb-1"
+            >
               Password
             </label>
-            <input
-              value={user.password}
-              onChange={(e) => setUser({ ...user, password: e.target.value })}
-              className="w-full px-3.5 py-2.5 rounded-lg border border-gray-300 !bg-white !text-[#111b21] text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/40 focus:border-emerald-500 transition-all"
-              type="password"
-              placeholder="Enter your password"
-              required
-            />
+            <div className="relative">
+              <input
+                id="login-password"
+                value={user.password}
+                onChange={(e) => {
+                  if (formError) setFormError("");
+                  setUser({ ...user, password: e.target.value });
+                }}
+                className="w-full pl-3.5 pr-10 py-2.5 rounded-lg border border-gray-300 !bg-white !text-[#111b21] text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/40 focus:border-emerald-500 transition-all"
+                type={showPassword ? "text" : "password"}
+                autoComplete="current-password"
+                placeholder="Enter your password"
+                required
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-gray-500 hover:text-gray-700 transition-colors cursor-pointer"
+              >
+                {showPassword ? <IoEyeOffOutline size={18} /> : <IoEyeOutline size={18} />}
+              </button>
+            </div>
           </div>
           <p className="text-center text-xs text-gray-600 pt-1">
             Don't have an account?{" "}
@@ -110,9 +161,13 @@ const navigate=useNavigate();
           <div>
             <button
               type="submit"
-              className="w-full py-2.5 rounded-lg bg-[#00a884] hover:bg-[#008f6f] active:scale-98 text-white font-medium text-sm shadow-md transition-all"
+              disabled={isSubmitting}
+              className="w-full py-2.5 rounded-lg bg-[#00a884] hover:bg-[#008f6f] disabled:opacity-60 disabled:cursor-not-allowed active:scale-98 text-white font-medium text-sm shadow-md transition-all flex items-center justify-center gap-2"
             >
-              Login
+              {isSubmitting && (
+                <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+              )}
+              <span>{isSubmitting ? "Signing in..." : "Login"}</span>
             </button>
           </div>
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useState, useRef } from "react";
 import { useSelector, useDispatch } from "react-redux";
 import axios from "axios";
 import {
@@ -11,9 +11,15 @@ import {
   IoLogoInstagram,
   IoOpenOutline,
   IoArrowUndoOutline,
+  IoArrowRedoOutline,
+  IoCopyOutline,
+  IoCheckmarkCircleOutline,
+  IoChevronDown,
   IoDocumentText,
   IoDownloadOutline,
   IoBarChart,
+  IoCreateOutline,
+  IoTrashOutline,
 } from "react-icons/io5";
 import VoiceMessagePlayer from "./VoiceMessagePlayer";
 import { openSpecificReel } from "../redux/reelSlice";
@@ -21,11 +27,13 @@ import {
   setReplyingMessage,
   updateMessageReactions,
   updateMessagePoll,
+  updateMessageEdited,
 } from "../redux/messageSlice";
 import {
   updateGroupMessageReactions,
   updateGroupPoll,
   updateGroupPinned,
+  updateGroupMessageEdited,
 } from "../redux/groupSlice";
 import { getAvatarUrl, handleImageError } from "../utils/avatar";
 import { MetaAiRing } from "../utils/metaAi";
@@ -233,20 +241,45 @@ const formatFileSize = (bytes = 0) => {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 };
 
-const Message = ({ message }) => {
-  const scroll = useRef();
+const Message = ({
+  message,
+  isMenuOpen = false,
+  onToggleMenu,
+  onCloseMenu,
+  onCopyText,
+  onRequestDelete,
+  onRequestForward,
+  selectionMode = false,
+  isSelected = false,
+  onToggleSelect,
+  onEnterSelectMode,
+}) => {
   const dispatch = useDispatch();
-  const { authUser, selectedUser, otherUsers } = useSelector((store) => store.user);
-  const { selectedGroup } = useSelector((store) => store.group);
+  const authUser = useSelector((store) => store.user.authUser);
+  const selectedUser = useSelector((store) => store.user.selectedUser);
+  const msgSenderIdRaw =
+    typeof message?.senderId === "object"
+      ? message?.senderId?._id
+      : message?.senderId;
+  const senderFromList = useSelector((store) => {
+    if (
+      (typeof message?.senderId === "object" && message?.senderId?.fullName) ||
+      (selectedUser && String(selectedUser._id) === String(msgSenderIdRaw))
+    ) {
+      return null;
+    }
+    return store.user.otherUsers?.find((u) => String(u._id) === String(msgSenderIdRaw)) || null;
+  });
+  const selectedGroup = useSelector((store) => store.group.selectedGroup);
   const [showPollResults, setShowPollResults] = useState(false);
-
-  useEffect(() => {
-    scroll.current?.scrollIntoView({ behavior: "smooth" });
-  }, [message]);
+  const [isEditing, setIsEditing] = useState(false);
+  const [editText, setEditText] = useState("");
+  const [isMutating, setIsMutating] = useState(false);
+  const longPressTimerRef = useRef(null);
 
   if (message?.isSystem) {
     return (
-      <div ref={scroll} className="flex justify-center my-2.5 select-none">
+      <div className="flex justify-center my-2.5 select-none">
         <span className="px-3.5 py-1 rounded-full bg-[#e2e8f0]/85 text-[#475569] text-xs font-medium shadow-2xs border border-white/80 flex items-center gap-1.5">
           <span>👥</span>
           <span>{message.message}</span>
@@ -255,10 +288,7 @@ const Message = ({ message }) => {
     );
   }
 
-  const msgSenderId =
-    typeof message?.senderId === "object"
-      ? message?.senderId?._id
-      : message?.senderId;
+  const msgSenderId = msgSenderIdRaw;
 
   const isSentByMe =
     message?.isMe ||
@@ -273,7 +303,7 @@ const Message = ({ message }) => {
       ? message.senderId
       : selectedUser && String(selectedUser._id) === String(msgSenderId)
       ? selectedUser
-      : otherUsers?.find((u) => String(u._id) === String(msgSenderId)) || selectedUser;
+      : senderFromList || selectedUser;
   const statusInfo = parseStatusReply(message?.message);
   const reelInfo = parseReelMessage(message?.message);
 
@@ -336,12 +366,10 @@ const Message = ({ message }) => {
     if (e) e.stopPropagation();
     if (!message?._id || isTyping) return;
     try {
-      const token = localStorage.getItem("token");
       const res = await axios.put(
         `${BASE_URL}/api/v1/message/react/${message._id}`,
         { emoji },
         {
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
           withCredentials: true,
         }
       );
@@ -371,12 +399,10 @@ const Message = ({ message }) => {
     if (e) e.stopPropagation();
     if (!message?._id) return;
     try {
-      const token = localStorage.getItem("token");
       const res = await axios.put(
         `${BASE_URL}/api/v1/message/poll/vote/${message._id}`,
         { optionIndex },
         {
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
           withCredentials: true,
         }
       );
@@ -409,12 +435,10 @@ const Message = ({ message }) => {
       : senderObj?.fullName || "Member";
 
     try {
-      const token = localStorage.getItem("token");
       const res = await axios.put(
         `${BASE_URL}/api/v1/group/pin/${activeGroupId}`,
         { messageId: message._id, text: snippet, senderName: sName },
         {
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
           withCredentials: true,
         }
       );
@@ -429,6 +453,94 @@ const Message = ({ message }) => {
       }
     } catch (err) {
       toast.error("Failed to pin message");
+    }
+  };
+
+  const isDeleted = Boolean(message?.deletedAt);
+  const canEdit = Boolean(
+    isSentByMe &&
+      !isDeleted &&
+      !isTyping &&
+      !isMetaAi &&
+      !message?.image &&
+      !message?.audio &&
+      !message?.file?.url &&
+      !message?.poll?.question &&
+      message?._id &&
+      !String(message._id).startsWith("user-msg-") &&
+      !String(message._id).startsWith("welcome-")
+  );
+  const copyableText =
+    !isDeleted &&
+    message?.message &&
+    message.message !== "🎤 Voice message"
+      ? message.message
+      : !isDeleted && message?.file?.name
+      ? message.file.name
+      : !isDeleted && message?.poll?.question
+      ? message.poll.question
+      : "";
+
+  const handleCopyAction = async (e) => {
+    if (e) e.stopPropagation();
+    onCloseMenu?.();
+    if (!copyableText) return;
+    const ok = await onCopyText?.(copyableText);
+    if (ok) {
+      toast.success("Copied to clipboard");
+    } else {
+      toast.error("Failed to copy message");
+    }
+  };
+
+  const handleDeleteTrigger = (e) => {
+    if (e) e.stopPropagation();
+    onRequestDelete?.(message);
+  };
+
+  const startLongPress = () => {
+    if (isTyping || selectionMode) return;
+    clearTimeout(longPressTimerRef.current);
+    longPressTimerRef.current = setTimeout(() => {
+      onToggleMenu?.(message?._id);
+    }, 450);
+  };
+
+  const cancelLongPress = () => {
+    clearTimeout(longPressTimerRef.current);
+  };
+
+  const handleStartEdit = (e) => {
+    if (e) e.stopPropagation();
+    onCloseMenu?.();
+    setEditText(message?.message || "");
+    setIsEditing(true);
+  };
+
+  const handleSaveEdit = async (e) => {
+    if (e) e.preventDefault();
+    const trimmed = editText.trim();
+    if (!trimmed || isMutating) return;
+    try {
+      setIsMutating(true);
+      const res = await axios.put(
+        `${BASE_URL}/api/v1/message/edit/${message._id}`,
+        { message: trimmed },
+        { withCredentials: true }
+      );
+      if (res.data?.success) {
+        const editedAt = res.data.message?.editedAt || new Date().toISOString();
+        if (activeGroupId) {
+          dispatch(updateGroupMessageEdited({ messageId: message._id, message: trimmed, editedAt }));
+        } else {
+          dispatch(updateMessageEdited({ messageId: message._id, message: trimmed, editedAt }));
+        }
+        setIsEditing(false);
+      }
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Failed to edit message");
+    } finally {
+      setIsMutating(false);
     }
   };
 
@@ -453,11 +565,30 @@ const Message = ({ message }) => {
 
   return (
     <div
-      ref={scroll}
+      onClick={selectionMode && !isTyping ? () => onToggleSelect?.(message?._id) : undefined}
       className={`group flex items-end gap-2.5 w-full ${
         hasReactions ? "mt-2 mb-5" : "my-2"
-      } px-1.5 sm:px-2 ${isSentByMe ? "justify-end" : "justify-start"}`}
+      } px-1.5 sm:px-2 ${isSentByMe ? "justify-end" : "justify-start"} ${
+        selectionMode && !isTyping ? "cursor-pointer select-none" : ""
+      } ${isSelected ? "bg-blue-50/75 rounded-2xl py-1 transition-colors" : ""}`}
     >
+      {selectionMode && !isTyping && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleSelect?.(message?._id);
+          }}
+          aria-label={isSelected ? "Deselect message" : "Select message"}
+          className={`self-center shrink-0 w-5 h-5 rounded-full flex items-center justify-center transition ${
+            isSelected
+              ? "text-blue-600"
+              : "border-2 border-slate-300 bg-white hover:border-blue-400"
+          }`}
+        >
+          {isSelected && <IoCheckmarkCircle size={20} />}
+        </button>
+      )}
       {/* Incoming Sender Circular Avatar on left matching screenshot */}
       {!isSentByMe && (
         <div className="shrink-0 self-end mb-0.5">
@@ -467,6 +598,8 @@ const Message = ({ message }) => {
             <img
               src={getAvatarUrl(senderObj)}
               alt={senderObj?.fullName || "User"}
+              loading="lazy"
+              decoding="async"
               className="w-8 h-8 rounded-full object-cover border border-white shadow-xs"
               onError={(e) => handleImageError(e, senderObj?.fullName)}
             />
@@ -476,48 +609,169 @@ const Message = ({ message }) => {
 
       <div
         id={`msg-${message?._id}`}
-        onDoubleClick={handleReplyClick}
+        onDoubleClick={!selectionMode ? handleReplyClick : undefined}
+        onContextMenu={(e) => {
+          if (!isTyping && !selectionMode) {
+            e.preventDefault();
+            e.stopPropagation();
+            onToggleMenu?.(message?._id);
+          }
+        }}
+        onTouchStart={startLongPress}
+        onTouchEnd={cancelLongPress}
+        onTouchMove={cancelLongPress}
         className={`relative max-w-[82%] sm:max-w-[72%] px-4 pt-2.5 pb-2 rounded-2xl ${
           isSentByMe
             ? "bg-[#d6e8ff] text-[#0f172a] rounded-br-sm shadow-[0_1px_4px_rgba(37,99,235,0.14)]"
             : "bg-white text-[#1e293b] rounded-bl-sm shadow-[0_1px_4px_rgba(15,23,42,0.07)] border border-blue-50/90"
-        }`}
+        } ${isMenuOpen ? "ring-2 ring-blue-400/70" : ""}`}
       >
-        {/* Quick Reaction, Pin & Reply Action Bar on Hover */}
-        {!isTyping && (
+        {/* Quick Reaction Pill & Context Menu Chevron Button */}
+        {!isTyping && !selectionMode && (
           <div
             className={`absolute -top-4 ${
               isSentByMe ? "right-2" : "left-2"
-            } opacity-0 group-hover:opacity-100 pointer-events-none group-hover:pointer-events-auto flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-white/95 backdrop-blur-md shadow-md border border-blue-100 transition-all duration-150 z-20`}
+            } ${
+              isMenuOpen
+                ? "opacity-100 pointer-events-auto"
+                : "opacity-90 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 sm:pointer-events-none sm:group-hover:pointer-events-auto sm:group-focus-within:pointer-events-auto"
+            } flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-white/95 backdrop-blur-md shadow-md border border-blue-100 transition-all duration-150 z-20`}
           >
-            {["❤️", "👍", "😂"].map((emo) => (
+            {!isDeleted &&
+              ["❤️", "👍", "😂"].map((emo) => (
+                <button
+                  key={emo}
+                  type="button"
+                  onClick={(e) => handleReactToMessage(emo, e)}
+                  aria-label={`React ${emo}`}
+                  className="w-7 h-7 sm:w-6 sm:h-6 rounded-full hover:bg-blue-50 flex items-center justify-center text-sm hover:scale-125 transition-transform cursor-pointer"
+                  title={`React ${emo}`}
+                >
+                  {emo}
+                </button>
+              ))}
+            {!isDeleted && (
               <button
-                key={emo}
                 type="button"
-                onClick={(e) => handleReactToMessage(emo, e)}
-                className="w-6 h-6 rounded-full hover:bg-blue-50 flex items-center justify-center text-sm hover:scale-125 transition-transform cursor-pointer"
-                title={`React ${emo}`}
+                onClick={handleReplyClick}
+                aria-label="Reply to message"
+                className="w-7 h-7 sm:w-6 sm:h-6 rounded-full hover:bg-blue-50 text-[#64748b] hover:text-[#2563eb] flex items-center justify-center transition cursor-pointer"
+                title="Reply"
               >
-                {emo}
-              </button>
-            ))}
-            {activeGroupId && (
-              <button
-                type="button"
-                onClick={handlePinMessage}
-                className="w-6 h-6 rounded-full hover:bg-blue-50 flex items-center justify-center text-xs hover:scale-110 transition-transform cursor-pointer"
-                title="Pin message to group"
-              >
-                📌
+                <IoArrowUndoOutline size={13} />
               </button>
             )}
             <button
               type="button"
-              onClick={handleReplyClick}
-              className="w-6 h-6 rounded-full hover:bg-blue-50 text-[#64748b] hover:text-[#2563eb] flex items-center justify-center transition cursor-pointer"
-              title="Reply"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleMenu?.(message?._id);
+              }}
+              aria-label="Message options"
+              aria-expanded={isMenuOpen}
+              className="w-7 h-7 sm:w-6 sm:h-6 rounded-full hover:bg-slate-100 text-[#475569] hover:text-[#0f172a] flex items-center justify-center transition cursor-pointer"
+              title="More options"
             >
-              <IoArrowUndoOutline size={13} />
+              <IoChevronDown size={13} />
+            </button>
+          </div>
+        )}
+
+        {/* WhatsApp-Style Floating Context Menu (Reply, Copy, Forward, Edit, Pin, Delete Message, Select) */}
+        {isMenuOpen && !isTyping && (
+          <div
+            role="menu"
+            aria-label="Message actions menu"
+            onClick={(e) => e.stopPropagation()}
+            className={`absolute top-6 ${
+              isSentByMe ? "right-0" : "left-0"
+            } w-48 bg-white rounded-2xl shadow-[0_12px_36px_rgba(15,23,42,0.18)] border border-slate-100 py-1.5 z-40 animate-fade-in`}
+          >
+            {!isDeleted && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={(e) => {
+                  onCloseMenu?.();
+                  handleReplyClick(e);
+                }}
+                className="w-full px-3.5 py-2 text-left text-[13px] font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2.5 transition cursor-pointer"
+              >
+                <IoArrowUndoOutline size={16} className="text-slate-500 shrink-0" />
+                <span>Reply</span>
+              </button>
+            )}
+            {copyableText && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={handleCopyAction}
+                className="w-full px-3.5 py-2 text-left text-[13px] font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2.5 transition cursor-pointer"
+              >
+                <IoCopyOutline size={16} className="text-slate-500 shrink-0" />
+                <span>Copy</span>
+              </button>
+            )}
+            {!isDeleted && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onRequestForward?.(message);
+                }}
+                className="w-full px-3.5 py-2 text-left text-[13px] font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2.5 transition cursor-pointer"
+              >
+                <IoArrowRedoOutline size={16} className="text-slate-500 shrink-0" />
+                <span>Forward</span>
+              </button>
+            )}
+            {canEdit && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={handleStartEdit}
+                className="w-full px-3.5 py-2 text-left text-[13px] font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2.5 transition cursor-pointer"
+              >
+                <IoCreateOutline size={16} className="text-slate-500 shrink-0" />
+                <span>Edit</span>
+              </button>
+            )}
+            {activeGroupId && !isDeleted && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={(e) => {
+                  onCloseMenu?.();
+                  handlePinMessage(e);
+                }}
+                className="w-full px-3.5 py-2 text-left text-[13px] font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2.5 transition cursor-pointer"
+              >
+                <span className="text-sm w-4 text-center shrink-0">📌</span>
+                <span>Pin</span>
+              </button>
+            )}
+            <div className="my-1 border-t border-slate-100" />
+            <button
+              type="button"
+              role="menuitem"
+              onClick={handleDeleteTrigger}
+              className="w-full px-3.5 py-2 text-left text-[13px] font-semibold text-red-600 hover:bg-red-50 flex items-center gap-2.5 transition cursor-pointer"
+            >
+              <IoTrashOutline size={16} className="text-red-500 shrink-0" />
+              <span>Delete Message</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={(e) => {
+                e.stopPropagation();
+                onEnterSelectMode?.(message?._id);
+              }}
+              className="w-full px-3.5 py-2 text-left text-[13px] font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2.5 transition cursor-pointer"
+            >
+              <IoCheckmarkCircleOutline size={16} className="text-slate-500 shrink-0" />
+              <span>Select</span>
             </button>
           </div>
         )}
@@ -568,6 +822,8 @@ const Message = ({ message }) => {
                   <img
                     src={message.replyTo.image}
                     alt="Quoted media"
+                    loading="lazy"
+                    decoding="async"
                     className="w-8 h-8 rounded-md object-cover shrink-0 border border-black/10"
                   />
                 )}
@@ -610,6 +866,8 @@ const Message = ({ message }) => {
               <img
                 src={statusInfo.mediaUrl}
                 alt="Status thumbnail"
+                loading="lazy"
+                decoding="async"
                 className="w-10 h-10 rounded-lg object-cover shrink-0 border border-black/10 shadow-xs"
               />
             ) : (
@@ -629,6 +887,8 @@ const Message = ({ message }) => {
             <img
               src={message.image}
               alt="attachment"
+              loading="lazy"
+              decoding="async"
               className="w-full max-h-72 object-cover rounded-xl shadow-sm hover:opacity-95 transition-opacity"
             />
           </div>
@@ -880,6 +1140,34 @@ const Message = ({ message }) => {
               </div>
             </div>
           </div>
+        ) : isDeleted ? (
+          <div className="text-[13.5px] italic text-[#64748b] pr-14 inline-block select-none">
+            🚫 {message?.message || "This message was deleted"}
+          </div>
+        ) : isEditing ? (
+          <form onSubmit={handleSaveEdit} onClick={(e) => e.stopPropagation()} className="flex items-center gap-1.5 min-w-[200px] my-0.5">
+            <input
+              type="text"
+              value={editText}
+              onChange={(e) => setEditText(e.target.value)}
+              className="flex-1 text-xs bg-white/90 text-[#0f172a] px-2.5 py-1.5 rounded-lg border border-blue-300 outline-hidden"
+              autoFocus
+            />
+            <button
+              type="submit"
+              disabled={isMutating || !editText.trim()}
+              className="text-[11px] font-semibold bg-[#2563eb] text-white px-2 py-1 rounded-md cursor-pointer disabled:opacity-50"
+            >
+              Save
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsEditing(false)}
+              className="text-[11px] font-semibold bg-slate-200 text-slate-700 px-2 py-1 rounded-md cursor-pointer"
+            >
+              Cancel
+            </button>
+          </form>
         ) : (
           message?.message &&
           message.message !== "🎤 Voice message" &&
@@ -894,6 +1182,9 @@ const Message = ({ message }) => {
         {/* Timestamp and ticks on bottom right */}
         {!isTyping && (
           <span className="float-right ml-2 mt-1 flex items-center gap-1 text-[11px] text-[#64748b] select-none">
+            {message?.editedAt && !isDeleted && (
+              <span className="text-[10px] italic text-[#64748b]">edited</span>
+            )}
             <span>{formattedTime}</span>
             {isSentByMe && (
               message?.seen ? (
@@ -961,4 +1252,4 @@ const Message = ({ message }) => {
   );
 };
 
-export default Message;
+export default React.memo(Message);

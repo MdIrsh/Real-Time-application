@@ -61,9 +61,12 @@ const ReelCard = ({
       (uId) => String(uId?._id || uId) === String(currentUserId)
     );
   });
-  const [likesCount, setLikesCount] = useState(reel.likes?.length || 1420);
+  const [likesCount, setLikesCount] = useState(
+    Array.isArray(reel.likes) ? reel.likes.length : 0
+  );
   const [isSaved, setIsSaved] = useState(false);
   const tapTimerRef = useRef(null);
+  const isLikingRef = useRef(false);
   const dispatch = useDispatch();
 
   useEffect(() => {
@@ -72,7 +75,7 @@ const ReelCard = ({
         (uId) => String(uId?._id || uId) === String(currentUserId)
       )
     );
-    setLikesCount(reel.likes?.length || (Math.floor(Math.random() * 4000) + 1200));
+    setLikesCount(Array.isArray(reel.likes) ? reel.likes.length : 0);
   }, [reel.likes, currentUserId]);
 
   // Video progress bar updater
@@ -138,8 +141,10 @@ const ReelCard = ({
     }
   }, [isMuted, isActive, reel.audioUrl]);
 
-  // Toggle Like API
+  // Toggle Like API (guarded against concurrent duplicate taps)
   const handleToggleLike = async () => {
+    if (isLikingRef.current) return;
+    isLikingRef.current = true;
     const nextLiked = !isLikedLocally;
     setIsLikedLocally(nextLiked);
     setLikesCount((prev) => (nextLiked ? prev + 1 : Math.max(0, prev - 1)));
@@ -162,6 +167,8 @@ const ReelCard = ({
       console.error("Like reel error:", e);
       setIsLikedLocally(!nextLiked);
       setLikesCount((prev) => (!nextLiked ? prev + 1 : Math.max(0, prev - 1)));
+    } finally {
+      isLikingRef.current = false;
     }
   };
 
@@ -293,7 +300,9 @@ const ReelCard = ({
       <div className="absolute right-3 bottom-14 flex flex-col items-center gap-4.5 z-20">
         {/* Like Button */}
         <button
+          type="button"
           onClick={handleToggleLike}
+          aria-label={isLikedLocally ? "Unlike reel" : "Like reel"}
           className="flex flex-col items-center group transition active:scale-125"
         >
           <div
@@ -314,7 +323,9 @@ const ReelCard = ({
 
         {/* Comment Button */}
         <button
+          type="button"
           onClick={() => onOpenComments(reel)}
+          aria-label="Open reel comments"
           className="flex flex-col items-center group transition active:scale-125"
         >
           <div className="w-11 h-11 rounded-full flex items-center justify-center text-white hover:text-white/80 transition">
@@ -327,7 +338,9 @@ const ReelCard = ({
 
         {/* Direct Share Button */}
         <button
+          type="button"
           onClick={() => onOpenShare(reel)}
+          aria-label="Share reel"
           className="flex flex-col items-center group transition active:scale-125"
         >
           <div className="w-11 h-11 rounded-full flex items-center justify-center text-white hover:text-white/80 transition">
@@ -340,10 +353,12 @@ const ReelCard = ({
 
         {/* Save / Bookmark Button */}
         <button
+          type="button"
           onClick={() => {
             setIsSaved(!isSaved);
             toast.success(isSaved ? "Removed from Saved" : "Saved to your Collection 🔖", { id: "save-toast", duration: 1200 });
           }}
+          aria-label={isSaved ? "Remove from saved reels" : "Save reel"}
           className="flex flex-col items-center group transition active:scale-125"
         >
           <div className="w-11 h-11 rounded-full flex items-center justify-center text-white hover:text-white/80 transition">
@@ -360,7 +375,9 @@ const ReelCard = ({
 
         {/* Audio Mute/Unmute Toggle Button */}
         <button
+          type="button"
           onClick={onToggleMute}
+          aria-label={isMuted ? "Unmute audio" : "Mute audio"}
           className="w-11 h-11 rounded-full flex items-center justify-center text-white hover:text-white/80 transition active:scale-110"
         >
           {isMuted ? (
@@ -370,10 +387,25 @@ const ReelCard = ({
           )}
         </button>
 
-        {/* 3 Dots Menu Button */}
+        {/* Copy Reel Link Button */}
         <button
-          onClick={() => toast("Instagram Reel Options", { id: "menu-toast", duration: 1000 })}
-          className="w-11 h-11 rounded-full flex items-center justify-center text-white hover:text-white/80 transition active:scale-110"
+          type="button"
+          onClick={async () => {
+            const url = reel.videoUrl || window.location.href;
+            try {
+              if (navigator?.clipboard?.writeText) {
+                await navigator.clipboard.writeText(url);
+                toast.success("Reel link copied!", { id: "reel-copy", duration: 1500 });
+              } else {
+                toast.success(`Link ready: ${url.slice(0, 40)}...`, { id: "reel-copy", duration: 1500 });
+              }
+            } catch {
+              toast.error("Couldn't copy reel link");
+            }
+          }}
+          aria-label="Copy reel link"
+          title="Copy reel link"
+          className="w-11 h-11 rounded-full flex items-center justify-center text-white hover:text-white/80 transition active:scale-110 cursor-pointer"
         >
           <IoEllipsisVertical size={20} className="drop-shadow-md" />
         </button>
@@ -842,13 +874,20 @@ const ReelsModal = () => {
   if (!isReelsOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black flex items-center justify-center animate-fade-in select-none">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Reels viewer"
+      className="fixed inset-0 z-50 bg-black flex items-center justify-center animate-fade-in select-none"
+    >
       {/* Top Instagram Header */}
       <div className="absolute top-0 left-0 right-0 z-40 px-4 py-3 flex items-center justify-between bg-gradient-to-b from-black/80 via-black/30 to-transparent">
         {/* Back Button */}
         <button
+          type="button"
           onClick={handleCloseReels}
-          className="flex items-center gap-1.5 text-white bg-black/40 hover:bg-black/70 backdrop-blur-md px-3 py-1.5 rounded-full text-xs font-semibold transition active:scale-95"
+          aria-label="Close reels and return to chats"
+          className="flex items-center gap-1.5 text-white bg-black/40 hover:bg-black/70 backdrop-blur-md px-3 py-2 rounded-full text-xs font-semibold transition active:scale-95 cursor-pointer"
         >
           <IoArrowBack size={18} />
           <span>Chats</span>

@@ -1,5 +1,11 @@
+import mongoose from "mongoose";
 import { Reel } from "../models/reelModel.js";
 import { User } from "../models/userModel.js";
+import { setNoStoreHeaders } from "../utils/authTokens.js";
+
+const isValidObjectId = (id) => mongoose.Types.ObjectId.isValid(String(id || ""));
+let demoSeedPromise = null;
+let demoSeedVerified = false;
 
 // 12 Authentic Indian Bollywood Reels with 9:16 vertical videos and real Bollywood audio tracks
 const INITIAL_DEMO_REELS = [
@@ -239,31 +245,61 @@ const INITIAL_DEMO_REELS = [
   },
 ];
 
+export const seedDemoReelsIfEmpty = async () => {
+  if (demoSeedVerified) return;
+  if (demoSeedPromise) return demoSeedPromise;
+  demoSeedPromise = (async () => {
+    try {
+      const validDemoCount = await Reel.countDocuments({
+        author: null,
+        audioUrl: /jiotunepreview/i,
+      });
+      if (validDemoCount >= INITIAL_DEMO_REELS.length) {
+        demoSeedVerified = true;
+        return;
+      }
+      await Reel.deleteMany({ author: null });
+      await Reel.insertMany(INITIAL_DEMO_REELS);
+      demoSeedVerified = true;
+    } finally {
+      demoSeedPromise = null;
+    }
+  })();
+  return demoSeedPromise;
+};
+
 export const getAllReels = async (req, res) => {
   try {
-    let userReels = await Reel.find({ author: { $exists: true, $ne: null } })
+    setNoStoreHeaders(res);
+    const rawLimit = Number.parseInt(req.query.limit, 10);
+    const limit = Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(rawLimit, 50) : 24;
+    const rawPage = Number.parseInt(req.query.page, 10);
+    const page = Number.isFinite(rawPage) && rawPage > 0 ? Math.min(rawPage, 100) : 1;
+    const skip = (page - 1) * limit;
+
+    await seedDemoReelsIfEmpty();
+
+    const userReels = await Reel.find({ author: { $exists: true, $ne: null } })
       .populate("author", "fullName username profilePhoto")
       .populate("likes", "fullName username profilePhoto")
       .populate("comments.user", "fullName username profilePhoto")
-      .sort({ createdAt: -1 });
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean();
 
-    // Cleanly replace old demo reels with 12 fresh Indian Bollywood reels with JioSaavn audio
-    const existingDemo = await Reel.find({ author: null });
-    const hasAll12 =
-      existingDemo.length >= 12 &&
-      existingDemo.some((r) => r.audioUrl?.includes("jiotunepreview"));
-
-    if (!hasAll12) {
-      await Reel.deleteMany({ author: null });
-      await Reel.insertMany(INITIAL_DEMO_REELS);
-    }
-
-    const freshDemoReels = await Reel.find({ author: null });
+    const remainingSlots = Math.max(0, limit - userReels.length);
+    const demoSkip = page === 1 ? 0 : Math.max(0, skip - userReels.length);
+    const freshDemoReels =
+      remainingSlots > 0
+        ? await Reel.find({ author: null }).skip(demoSkip).limit(remainingSlots).lean()
+        : [];
     const allReels = [...userReels, ...freshDemoReels];
 
     return res.status(200).json({
       success: true,
       reels: allReels,
+      pagination: { page, limit },
     });
   } catch (error) {
     console.error("getAllReels error:", error);
@@ -280,7 +316,9 @@ export const createReel = async (req, res) => {
       return res.status(400).json({ message: "Video is required to post a Reel" });
     }
 
-    const user = await User.findById(authorId);
+    const user = await User.findById(authorId)
+      .select("fullName username profilePhoto")
+      .lean();
 
     const newReel = await Reel.create({
       author: authorId,
@@ -295,10 +333,10 @@ export const createReel = async (req, res) => {
       comments: [],
     });
 
-    const populatedReel = await Reel.findById(newReel._id).populate(
-      "author",
-      "fullName username profilePhoto"
-    );
+    const populatedReel = {
+      ...newReel.toObject(),
+      author: user || authorId,
+    };
 
     return res.status(201).json({
       success: true,
@@ -315,30 +353,36 @@ export const toggleLikeReel = async (req, res) => {
     const userId = req.id;
     const { reelId } = req.params;
 
-    const reel = await Reel.findById(reelId);
-    if (!reel) {
+    if (!isValidObjectId(reelId)) {
+      return res.status(400).json({ message: "Invalid reel ID" });
+    }
+
+    const existing = await Reel.findById(reelId).select("likes").lean();
+    if (!existing) {
       return res.status(404).json({ message: "Reel not found" });
     }
 
-    const isLiked = reel.likes.some(
+    const wasLiked = (existing.likes || []).some(
       (id) => id.toString() === userId.toString()
     );
 
-    if (isLiked) {
-      reel.likes = reel.likes.filter(
-        (id) => id.toString() !== userId.toString()
-      );
-    } else {
-      reel.likes.push(userId);
-    }
+    const updatedReel = await Reel.findOneAndUpdate(
+      { _id: reelId },
+      wasLiked
+        ? { $pull: { likes: userId } }
+        : { $addToSet: { likes: userId } },
+      { new: true }
+    );
 
-    await reel.save();
+    const uniqueLikes = Array.from(
+      new Set((updatedReel?.likes || []).map((id) => String(id)))
+    );
 
     return res.status(200).json({
       success: true,
-      isLiked: !isLiked,
-      likesCount: reel.likes.length,
-      likes: reel.likes,
+      isLiked: !wasLiked,
+      likesCount: uniqueLikes.length,
+      likes: updatedReel?.likes || [],
     });
   } catch (error) {
     console.error("toggleLikeReel error:", error);
@@ -352,16 +396,15 @@ export const addComment = async (req, res) => {
     const { reelId } = req.params;
     const { text } = req.body;
 
+    if (!isValidObjectId(reelId)) {
+      return res.status(400).json({ message: "Invalid reel ID" });
+    }
+
     if (!text || !text.trim()) {
       return res.status(400).json({ message: "Comment text cannot be empty" });
     }
 
-    const reel = await Reel.findById(reelId);
-    if (!reel) {
-      return res.status(404).json({ message: "Reel not found" });
-    }
-
-    const user = await User.findById(userId);
+    const user = await User.findById(userId).select("fullName username profilePhoto").lean();
 
     const newComment = {
       user: userId,
@@ -371,13 +414,19 @@ export const addComment = async (req, res) => {
       createdAt: new Date(),
     };
 
-    reel.comments.unshift(newComment);
-    await reel.save();
+    const updatedReel = await Reel.findByIdAndUpdate(
+      reelId,
+      { $push: { comments: { $each: [newComment], $position: 0 } } },
+      { new: true }
+    );
+    if (!updatedReel) {
+      return res.status(404).json({ message: "Reel not found" });
+    }
 
     return res.status(201).json({
       success: true,
-      comment: newComment,
-      comments: reel.comments,
+      comment: updatedReel.comments[0] || newComment,
+      comments: updatedReel.comments,
     });
   } catch (error) {
     console.error("addComment error:", error);
@@ -388,12 +437,20 @@ export const addComment = async (req, res) => {
 export const shareReel = async (req, res) => {
   try {
     const { reelId } = req.params;
+    if (!isValidObjectId(reelId)) {
+      return res.status(400).json({ message: "Invalid reel ID" });
+    }
     const reel = await Reel.findByIdAndUpdate(
       reelId,
       { $inc: { sharesCount: 1 } },
       { new: true }
-    );
-    return res.status(200).json({ success: true, sharesCount: reel?.sharesCount || 1 });
+    )
+      .select("sharesCount")
+      .lean();
+    if (!reel) {
+      return res.status(404).json({ message: "Reel not found" });
+    }
+    return res.status(200).json({ success: true, sharesCount: reel.sharesCount });
   } catch (error) {
     console.error("shareReel error:", error);
     return res.status(500).json({ message: "Internal server error sharing reel" });

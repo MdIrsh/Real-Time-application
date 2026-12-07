@@ -115,6 +115,9 @@ const CallModal = () => {
       className="fixed inset-0 z-50 flex items-center justify-center bg-[#0f172a]/85 backdrop-blur-md transition-all p-3 sm:p-6 animate-fadeIn cursor-pointer"
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Active call"
         onClick={(e) => {
           enableAudio();
           e.stopPropagation();
@@ -123,7 +126,7 @@ const CallModal = () => {
           enableAudio();
           e.stopPropagation();
         }}
-        className="relative w-full max-w-md h-[640px] bg-[#162330] rounded-[32px] shadow-2xl overflow-hidden flex flex-col justify-between p-6 border border-white/15 cursor-default"
+        className="relative w-full max-w-md h-[min(640px,92dvh)] bg-[#162330] rounded-[32px] shadow-2xl overflow-hidden flex flex-col justify-between p-5 sm:p-6 border border-white/15 cursor-default"
       >
         {/* Blurred Portrait Backdrop matching screenshot */}
         <div className="absolute inset-0 pointer-events-none overflow-hidden z-0">
@@ -213,7 +216,7 @@ const CallModal = () => {
                         <span>Camera is off</span>
                       </>
                     ) : (
-                      <span>Calling...</span>
+                      <span>{callStatus || "Calling..."}</span>
                     )}
                   </p>
                   <h3 className="text-xl font-semibold text-white mt-0.5">
@@ -231,8 +234,8 @@ const CallModal = () => {
                 playsInline
                 muted
                 className={`w-full h-full object-cover ${
-                  isVideoOff ? "hidden" : "block"
-                }`}
+                  facingMode === "user" ? "-scale-x-100" : ""
+                } ${isVideoOff ? "hidden" : "block"}`}
               />
               {isVideoOff && (
                 <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-b from-[#1e2d3b] to-[#111b21] p-2 text-center">

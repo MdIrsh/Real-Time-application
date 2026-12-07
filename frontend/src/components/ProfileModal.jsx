@@ -37,6 +37,15 @@ const ProfileModal = ({ isOpen, onClose }) => {
     }
   }, [isOpen, authUser]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const currentAvatar = previewPhoto || getAvatarUrl(authUser);
@@ -141,13 +150,19 @@ const ProfileModal = ({ isOpen, onClose }) => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in duration-200">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/50 backdrop-blur-sm animate-in fade-in duration-200"
+      onClick={onClose}
+    >
       <div
-        className="bg-white rounded-2xl shadow-2xl max-w-md w-full overflow-hidden border border-gray-100 animate-in zoom-in-95 duration-200"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Profile Settings"
+        className="bg-white rounded-2xl shadow-2xl max-w-md w-full max-h-[90dvh] flex flex-col overflow-hidden border border-gray-100 animate-in zoom-in-95 duration-200"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="bg-[#00a884] text-white px-5 py-4 flex items-center justify-between shadow-sm">
+        <div className="bg-[#00a884] text-white px-5 py-4 flex items-center justify-between shadow-sm shrink-0">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center">
               <IoPersonOutline className="text-lg" />
@@ -158,8 +173,10 @@ const ProfileModal = ({ isOpen, onClose }) => {
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-full flex items-center justify-center text-white/80 hover:text-white hover:bg-white/10 transition-colors"
+            aria-label="Close profile settings"
+            className="w-9 h-9 rounded-full flex items-center justify-center text-white/80 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
             title="Close"
           >
             <IoClose className="text-xl" />
@@ -167,11 +184,11 @@ const ProfileModal = ({ isOpen, onClose }) => {
         </div>
 
         {/* Form Body */}
-        <form onSubmit={handleSave} className="p-6 space-y-5">
+        <form onSubmit={handleSave} className="p-4 sm:p-5 space-y-3 sm:space-y-4 overflow-y-auto flex-1">
           {/* Avatar Section */}
           <div className="flex flex-col items-center">
             <div className="relative group">
-              <div className="w-32 h-32 rounded-full overflow-hidden border-4 border-emerald-500/20 shadow-lg bg-gray-100 relative">
+              <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-full overflow-hidden border-4 border-emerald-500/20 shadow-lg bg-gray-100 relative">
                 <img
                   src={currentAvatar}
                   alt={authUser?.fullName || "User DP"}
@@ -256,13 +273,17 @@ const ProfileModal = ({ isOpen, onClose }) => {
           </div>
 
           {/* Details Section */}
-          <div className="space-y-3.5 bg-gray-50/80 p-4 rounded-xl border border-gray-200/60">
+          <div className="space-y-3 bg-gray-50/80 p-3.5 sm:p-4 rounded-xl border border-gray-200/60">
             <div>
-              <label className="block text-xs font-semibold text-gray-600 mb-1 flex items-center gap-1">
+              <label
+                htmlFor="profile-fullname"
+                className="block text-xs font-semibold text-gray-600 mb-1 flex items-center gap-1"
+              >
                 <IoPersonOutline />
                 <span>Full Name</span>
               </label>
               <input
+                id="profile-fullname"
                 type="text"
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}

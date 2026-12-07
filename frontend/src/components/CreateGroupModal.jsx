@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { useSelector, useDispatch } from "react-redux";
 import {
   IoClose,
@@ -32,6 +32,15 @@ const CreateGroupModal = () => {
   const [selectedMemberIds, setSelectedMemberIds] = useState([]);
   const [search, setSearch] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!isCreateGroupOpen) return;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") dispatch(setIsCreateGroupOpen(false));
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isCreateGroupOpen, dispatch]);
 
   if (!isCreateGroupOpen) return null;
 
@@ -126,8 +135,17 @@ const CreateGroupModal = () => {
   );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-4 animate-fade-in select-none">
-      <div className="relative w-full max-w-md bg-[#111b21] text-[#e9edef] rounded-2xl shadow-2xl border border-[#202c33] overflow-hidden flex flex-col max-h-[90dvh]">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-4 animate-fade-in select-none"
+      onClick={() => dispatch(setIsCreateGroupOpen(false))}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Create New Group"
+        onClick={(e) => e.stopPropagation()}
+        className="relative w-full max-w-md bg-[#111b21] text-[#e9edef] rounded-2xl shadow-2xl border border-[#202c33] overflow-hidden flex flex-col max-h-[90dvh]"
+      >
         {/* Header */}
         <div className="px-4 py-3.5 bg-[#202c33] border-b border-[#2a3942] flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
@@ -142,8 +160,10 @@ const CreateGroupModal = () => {
             </div>
           </div>
           <button
+            type="button"
             onClick={() => dispatch(setIsCreateGroupOpen(false))}
-            className="w-8 h-8 rounded-full flex items-center justify-center text-[#8696a0] hover:text-white hover:bg-[#2a3942] transition"
+            aria-label="Close create group modal"
+            className="w-8 h-8 rounded-full flex items-center justify-center text-[#8696a0] hover:text-white hover:bg-[#2a3942] transition cursor-pointer"
           >
             <IoClose size={20} />
           </button>

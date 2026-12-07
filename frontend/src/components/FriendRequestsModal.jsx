@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { useSelector, useDispatch } from "react-redux";
 import { setSelectedUser } from "../redux/userSlice";
 import { getAvatarUrl, handleImageError } from "../utils/avatar";
@@ -13,8 +13,18 @@ import {
 
 const FriendRequestsModal = ({ isOpen, onClose, onOpenAddModal, hookActions }) => {
   const [activeTab, setActiveTab] = useState("received"); // "received" | "sent"
+  const [processingId, setProcessingId] = useState(null);
   const { friendRequests } = useSelector((store) => store.user);
   const dispatch = useDispatch();
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -22,24 +32,53 @@ const FriendRequestsModal = ({ isOpen, onClose, onOpenAddModal, hookActions }) =
   const sent = friendRequests?.sent || [];
 
   const handleAccept = async (requestId) => {
-    const res = await hookActions.acceptRequest(requestId);
-    if (res?.success && res?.friend) {
-      dispatch(setSelectedUser(res.friend));
-      onClose();
+    if (processingId) return;
+    setProcessingId(requestId);
+    try {
+      const res = await hookActions.acceptRequest(requestId);
+      if (res?.success && res?.friend) {
+        dispatch(setSelectedUser(res.friend));
+        onClose();
+      }
+    } finally {
+      setProcessingId(null);
     }
   };
 
   const handleReject = async (requestId) => {
-    await hookActions.rejectRequest(requestId);
+    if (processingId) return;
+    if (!window.confirm("Decline this friend request?")) return;
+    setProcessingId(requestId);
+    try {
+      await hookActions.rejectRequest(requestId);
+    } finally {
+      setProcessingId(null);
+    }
   };
 
   const handleCancel = async (requestId) => {
-    await hookActions.cancelRequest(requestId);
+    if (processingId) return;
+    if (!window.confirm("Cancel your sent friend request?")) return;
+    setProcessingId(requestId);
+    try {
+      await hookActions.cancelRequest(requestId);
+    } finally {
+      setProcessingId(null);
+    }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-fadeIn">
-      <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-gray-100">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-fadeIn"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Friend Requests"
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-gray-100"
+      >
         {/* Header */}
         <div className="bg-[#f0f2f5] px-5 py-4 flex items-center justify-between border-b border-gray-200">
           <div className="flex items-center gap-2">
@@ -56,8 +95,10 @@ const FriendRequestsModal = ({ isOpen, onClose, onOpenAddModal, hookActions }) =
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-full flex items-center justify-center text-gray-500 hover:bg-gray-200 transition-colors"
+            aria-label="Close friend requests"
+            className="w-8 h-8 rounded-full flex items-center justify-center text-gray-500 hover:bg-gray-200 transition-colors cursor-pointer"
           >
             <IoClose className="text-xl" />
           </button>
@@ -152,16 +193,21 @@ const FriendRequestsModal = ({ isOpen, onClose, onOpenAddModal, hookActions }) =
 
                   <div className="flex items-center gap-2 shrink-0 ml-2">
                     <button
+                      type="button"
+                      disabled={processingId === req._id}
                       onClick={() => handleAccept(req._id)}
-                      className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg flex items-center gap-1 shadow-sm transition-all active:scale-95"
+                      className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-semibold rounded-lg flex items-center gap-1 shadow-sm transition-all active:scale-95 cursor-pointer"
                       title="Accept request"
                     >
                       <IoCheckmark className="text-sm" />
-                      <span>Accept</span>
+                      <span>{processingId === req._id ? "..." : "Accept"}</span>
                     </button>
                     <button
+                      type="button"
+                      disabled={processingId === req._id}
                       onClick={() => handleReject(req._id)}
-                      className="p-1.5 text-gray-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                      aria-label={`Decline request from ${req.sender?.fullName || "user"}`}
+                      className="p-2 text-gray-500 hover:text-red-600 hover:bg-red-50 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
                       title="Decline"
                     >
                       <IoClose className="text-lg" />
@@ -219,12 +265,14 @@ const FriendRequestsModal = ({ isOpen, onClose, onOpenAddModal, hookActions }) =
                 </div>
 
                 <button
+                  type="button"
+                  disabled={processingId === req._id}
                   onClick={() => handleCancel(req._id)}
-                  className="px-2.5 py-1 text-xs text-gray-600 hover:text-red-600 hover:bg-red-50 border border-gray-300 hover:border-red-200 rounded-lg transition-colors flex items-center gap-1"
+                  className="px-2.5 py-1.5 text-xs text-gray-600 hover:text-red-600 hover:bg-red-50 disabled:opacity-50 border border-gray-300 hover:border-red-200 rounded-lg transition-colors flex items-center gap-1 cursor-pointer"
                   title="Cancel request"
                 >
                   <IoTrashOutline className="text-xs" />
-                  <span>Cancel</span>
+                  <span>{processingId === req._id ? "..." : "Cancel"}</span>
                 </button>
               </div>
             ))

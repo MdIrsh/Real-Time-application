@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { IoClose, IoSend, IoCheckmarkCircle } from "react-icons/io5";
 import { useSelector, useDispatch } from "react-redux";
 import { incrementReelShares } from "../redux/reelSlice";
@@ -13,6 +13,15 @@ const ShareReelModal = ({ reel, isOpen, onClose }) => {
   const [sentUsers, setSentUsers] = useState({});
   const [sendingId, setSendingId] = useState(null);
   const dispatch = useDispatch();
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen || !reel) return null;
 
@@ -85,14 +94,25 @@ const ShareReelModal = ({ reel, isOpen, onClose }) => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-fade-in">
-      <div className="relative w-full max-w-sm bg-[#1e1e1e] text-white rounded-2xl shadow-2xl border border-white/10 overflow-hidden flex flex-col max-h-[80vh]">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-fade-in"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Share Reel in Chat"
+        onClick={(e) => e.stopPropagation()}
+        className="relative w-full max-w-sm bg-[#1e1e1e] text-white rounded-2xl shadow-2xl border border-white/10 overflow-hidden flex flex-col max-h-[80vh]"
+      >
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 border-b border-white/10 bg-[#252525]">
           <h3 className="font-semibold text-sm">Share Reel in Chat</h3>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1 rounded-full text-gray-400 hover:text-white hover:bg-white/10 transition"
+            aria-label="Close share reel modal"
+            className="p-1.5 rounded-full text-gray-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
           >
             <IoClose size={20} />
           </button>

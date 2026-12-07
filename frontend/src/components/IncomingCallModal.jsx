@@ -18,7 +18,12 @@ const IncomingCallModal = () => {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#0f172a]/85 backdrop-blur-md transition-all p-4 animate-fadeIn">
-      <div className="relative w-full max-w-sm h-[580px] bg-[#162330] rounded-[32px] shadow-2xl p-6 flex flex-col items-center justify-between text-white border border-white/15 overflow-hidden">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Incoming call"
+        className="relative w-full max-w-sm h-[min(580px,92dvh)] bg-[#162330] rounded-[32px] shadow-2xl p-5 sm:p-6 flex flex-col items-center justify-between text-white border border-white/15 overflow-hidden"
+      >
         {/* Blurred Portrait Backdrop matching screenshot */}
         <div className="absolute inset-0 pointer-events-none overflow-hidden z-0">
           <img

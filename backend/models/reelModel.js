@@ -81,4 +81,7 @@ const reelSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+reelSchema.index({ author: 1, createdAt: -1 });
+reelSchema.index({ createdAt: -1 });
+
 export const Reel = mongoose.model("Reel", reelSchema);

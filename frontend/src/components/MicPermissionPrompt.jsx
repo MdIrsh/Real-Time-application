@@ -147,31 +147,35 @@ const MicPermissionPrompt = () => {
             <div className="truncate">
               {permissionStatus === "denied" ? (
                 <span>
-                  <strong className="font-semibold text-amber-200">Microphone Blocked:</strong>{" "}
-                  Call me aawaj ke liye browser me mic allow karein.
+                  <strong className="font-semibold text-amber-200">Mic Blocked:</strong>{" "}
+                  Allow mic in browser settings for calls.
                 </span>
               ) : (
                 <span>
-                  <strong className="font-semibold">Call me Aawaj ke liye:</strong>{" "}
-                  Microphone permission allow karein.
+                  <strong className="font-semibold">Mic Access:</strong>{" "}
+                  Allow mic for voice &amp; video calls.
                 </span>
               )}
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0 ml-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 ml-2">
             {permissionStatus === "denied" ? (
               <button
+                type="button"
                 onClick={() => setShowHelpModal(true)}
-                className="bg-white text-emerald-800 hover:bg-emerald-50 px-2.5 py-1 rounded-md font-semibold text-xs transition-all shadow-sm flex items-center gap-1 active:scale-95"
+                aria-label="How to allow microphone permission"
+                className="bg-white text-emerald-800 hover:bg-emerald-50 px-2.5 py-1.5 rounded-md font-semibold text-xs transition-all shadow-sm flex items-center gap-1 active:scale-95 cursor-pointer"
               >
-                <MdLock className="text-xs" /> Kaise Allow Karein?
+                <MdLock className="text-xs" /> How to Allow
               </button>
             ) : (
               <button
+                type="button"
                 onClick={requestMicPermission}
                 disabled={isRequesting}
-                className="bg-white text-emerald-800 hover:bg-emerald-50 px-3 py-1 rounded-md font-bold text-xs transition-all shadow-sm flex items-center gap-1 active:scale-95 disabled:opacity-50"
+                aria-label="Allow microphone permission"
+                className="bg-white text-emerald-800 hover:bg-emerald-50 px-2.5 sm:px-3 py-1.5 rounded-md font-bold text-xs transition-all shadow-sm flex items-center gap-1 active:scale-95 disabled:opacity-50 cursor-pointer"
               >
                 <MdMic className="text-xs" />
                 {isRequesting ? "Prompting..." : "Allow Mic"}

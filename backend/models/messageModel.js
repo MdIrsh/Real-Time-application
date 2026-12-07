@@ -95,7 +95,40 @@ const messageModel = new mongoose.Schema({
       type: String,
       default: null,
     },
-  }
+  },
+  clientMessageId: {
+    type: String,
+    default: null,
+  },
+  editedAt: {
+    type: Date,
+    default: null,
+  },
+  deletedAt: {
+    type: Date,
+    default: null,
+  },
+  deletedFor: [
+    {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+    }
+  ]
 }, { timestamps: true });
+
+messageModel.index({ senderId: 1, receiverId: 1, createdAt: -1, _id: -1 });
+messageModel.index({ groupId: 1, createdAt: -1, _id: -1 });
+messageModel.index(
+  { receiverId: 1, delivered: 1 },
+  { partialFilterExpression: { delivered: false } }
+);
+messageModel.index(
+  { receiverId: 1, senderId: 1, seen: 1 },
+  { partialFilterExpression: { seen: false } }
+);
+messageModel.index(
+  { senderId: 1, clientMessageId: 1 },
+  { unique: true, partialFilterExpression: { clientMessageId: { $type: "string" } } }
+);
 
 export const Message = mongoose.model('Message', messageModel);

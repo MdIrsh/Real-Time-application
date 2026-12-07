@@ -6,8 +6,12 @@ import {
   setLastMessage,
   clearUnreadCount,
   markMessagesSeen,
+  markMessagesDelivered,
   updateMessageReactions,
   updateMessagePoll,
+  updateMessageEdited,
+  updateMessageDeleted,
+  removeMessageById,
 } from "../redux/messageSlice";
 import {
   setSelectedUser,
@@ -18,10 +22,14 @@ import {
   addGroupMessage,
   setSelectedGroup,
   updateGroup,
+  removeGroup,
   incrementGroupUnreadCount,
   updateGroupMessageReactions,
   updateGroupPoll,
   updateGroupPinned,
+  updateGroupMessageEdited,
+  updateGroupMessageDeleted,
+  removeGroupMessageById,
 } from "../redux/groupSlice";
 import { reactStatusLocally } from "../redux/statusSlice";
 import { triggerMessageNotification } from "../utils/notificationService";
@@ -205,6 +213,57 @@ const useGetRealTimeMessage = () => {
     // When the other user sees our messages, update ticks to Double Blue Tick!
     const handleMessagesSeen = ({ seenBy }) => {
       dispatch(markMessagesSeen(seenBy));
+    };
+
+    // When offline messages are delivered upon recipient socket connect
+    const handleMessagesDelivered = ({ deliveredTo, messageIds }) => {
+      dispatch(markMessagesDelivered({ deliveredTo, messageIds }));
+    };
+
+    // Real-time message edit
+    const handleMessageEdited = ({ messageId, groupId, message, editedAt }) => {
+      if (!messageId) return;
+      if (groupId) {
+        dispatch(updateGroupMessageEdited({ messageId, message, editedAt }));
+      } else {
+        dispatch(updateMessageEdited({ messageId, message, editedAt }));
+      }
+    };
+
+    // Real-time message delete for everyone
+    const handleMessageDeleted = ({ messageId, groupId, message, deletedAt }) => {
+      if (!messageId) return;
+      if (groupId) {
+        dispatch(updateGroupMessageDeleted({ messageId, message, deletedAt }));
+      } else {
+        dispatch(updateMessageDeleted({ messageId, message, deletedAt }));
+      }
+    };
+
+    // Real-time message delete for me across own open tabs
+    const handleMessageDeletedForMe = ({ messageId, groupId }) => {
+      if (!messageId) return;
+      if (groupId) {
+        dispatch(removeGroupMessageById(messageId));
+      } else {
+        dispatch(removeMessageById(messageId));
+      }
+    };
+
+    // Real-time group rename / membership change
+    const handleGroupUpdated = ({ group }) => {
+      if (group?._id) {
+        dispatch(updateGroup(group));
+      }
+    };
+
+    // Real-time removal / leave from group
+    const handleGroupMemberRemoved = ({ groupId, reason }) => {
+      if (!groupId) return;
+      dispatch(removeGroup(groupId));
+      if (reason === "removed") {
+        toast("You were removed from the group", { icon: "ℹ️" });
+      }
     };
 
     // When the other user starts or stops typing
@@ -392,7 +451,13 @@ const useGetRealTimeMessage = () => {
     socket.on("newMessage", handleNewMessage);
     socket.on("newGroupMessage", handleNewGroupMessage);
     socket.on("groupAvatarUpdated", handleGroupAvatarUpdated);
+    socket.on("groupUpdated", handleGroupUpdated);
+    socket.on("groupMemberRemoved", handleGroupMemberRemoved);
+    socket.on("messagesDelivered", handleMessagesDelivered);
     socket.on("messagesSeen", handleMessagesSeen);
+    socket.on("messageEdited", handleMessageEdited);
+    socket.on("messageDeleted", handleMessageDeleted);
+    socket.on("messageDeletedForMe", handleMessageDeletedForMe);
     socket.on("userTyping", handleUserTyping);
     socket.on("userProfileUpdated", handleUserProfileUpdated);
     socket.on("messageReacted", handleMessageReacted);
@@ -404,7 +469,13 @@ const useGetRealTimeMessage = () => {
       socket.off("newMessage", handleNewMessage);
       socket.off("newGroupMessage", handleNewGroupMessage);
       socket.off("groupAvatarUpdated", handleGroupAvatarUpdated);
+      socket.off("groupUpdated", handleGroupUpdated);
+      socket.off("groupMemberRemoved", handleGroupMemberRemoved);
+      socket.off("messagesDelivered", handleMessagesDelivered);
       socket.off("messagesSeen", handleMessagesSeen);
+      socket.off("messageEdited", handleMessageEdited);
+      socket.off("messageDeleted", handleMessageDeleted);
+      socket.off("messageDeletedForMe", handleMessageDeletedForMe);
       socket.off("userTyping", handleUserTyping);
       socket.off("userProfileUpdated", handleUserProfileUpdated);
       socket.off("messageReacted", handleMessageReacted);

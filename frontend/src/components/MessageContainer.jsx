@@ -1,7 +1,6 @@
-import React, { useState } from "react";
+import React, { useState, lazy, Suspense } from "react";
 import SendInput from "./SendInput";
 import Messages from "./Messages";
-import GroupInfoModal from "./GroupInfoModal";
 import { useCall } from "../context/CallContext";
 import { useDispatch, useSelector } from "react-redux";
 import { setSelectedUser, setUserStatus } from "../redux/userSlice";
@@ -10,6 +9,7 @@ import {
   setSelectedGroup,
   setGroupMessages,
   updateGroupPinned,
+  removeGroup,
 } from "../redux/groupSlice";
 import { getAvatarUrl, handleImageError } from "../utils/avatar";
 import { MetaAiRing } from "../utils/metaAi";
@@ -32,6 +32,8 @@ import {
 import toast from "react-hot-toast";
 import axios from "axios";
 import { BASE_URL } from "../config/api";
+
+const GroupInfoModal = lazy(() => import("./GroupInfoModal"));
 
 const MessageContainer = () => {
   const { authUser, selectedUser, otherUsers, onlineUsers, typingUsers, userStatuses } =
@@ -136,6 +138,16 @@ const MessageContainer = () => {
   };
 
   const clearChatHandler = () => {
+    if (
+      !window.confirm(
+        selectedGroup
+          ? "Clear loaded messages from this group chat view?"
+          : "Clear loaded messages from this chat view?"
+      )
+    ) {
+      setShowMenu(false);
+      return;
+    }
     if (selectedGroup) {
       dispatch(setGroupMessages([]));
       toast.success("Group chat view cleared!");
@@ -166,6 +178,7 @@ const MessageContainer = () => {
         { withCredentials: true }
       );
       toast.success("Left group successfully");
+      dispatch(removeGroup(selectedGroup._id));
       dispatch(setSelectedGroup(null));
       setShowMenu(false);
     } catch (err) {
@@ -176,12 +189,10 @@ const MessageContainer = () => {
   const handleUnpinMessage = async () => {
     if (!selectedGroup?._id) return;
     try {
-      const token = localStorage.getItem("token");
       const res = await axios.put(
         `${BASE_URL}/api/v1/group/pin/${selectedGroup._id}`,
         { messageId: null },
         {
-          headers: token ? { Authorization: `Bearer ${token}` } : {},
           withCredentials: true,
         }
       );
@@ -248,8 +259,10 @@ const MessageContainer = () => {
             {/* Left: Back button + Avatar + Name + Subtitle */}
             <div className="flex items-center gap-2 sm:gap-3 min-w-0 relative z-10">
               <button
+                type="button"
                 onClick={closeChatHandler}
-                className="w-9 h-9 rounded-full flex items-center justify-center text-white hover:bg-white/15 transition active:scale-95 cursor-pointer shrink-0"
+                aria-label="Back to conversations"
+                className="w-10 h-10 rounded-full flex items-center justify-center text-white hover:bg-white/15 transition active:scale-95 cursor-pointer shrink-0"
                 title="Back to chats"
               >
                 <IoArrowBack className="text-xl" />
@@ -379,7 +392,9 @@ const MessageContainer = () => {
                 <>
                   {/* Group Video Call */}
                   <button
+                    type="button"
                     onClick={() => handleStartGroupCallRoom("video")}
+                    aria-label="Start group video call"
                     className="w-10 h-10 rounded-full flex items-center justify-center text-white hover:bg-white/15 transition active:scale-95 cursor-pointer"
                     title="Start Group Video Call 👥📹"
                   >
@@ -388,7 +403,9 @@ const MessageContainer = () => {
 
                   {/* Group Voice Call */}
                   <button
+                    type="button"
                     onClick={() => handleStartGroupCallRoom("audio")}
+                    aria-label="Start group voice call"
                     className="w-10 h-10 rounded-full flex items-center justify-center text-white hover:bg-white/15 transition active:scale-95 cursor-pointer"
                     title="Start Group Voice Call 👥📞"
                   >
@@ -400,8 +417,10 @@ const MessageContainer = () => {
                 <>
                   {/* Video Call Icon */}
                   <button
+                    type="button"
                     disabled={!isAcceptedFriend}
                     onClick={() => handleStartCall("video")}
+                    aria-label={isAcceptedFriend ? "Video Call" : "Video call locked until friend request is accepted"}
                     className={`w-10 h-10 rounded-full flex items-center justify-center transition-all ${
                       isAcceptedFriend
                         ? "text-white hover:bg-white/15 active:scale-95 cursor-pointer"
@@ -418,8 +437,10 @@ const MessageContainer = () => {
 
                   {/* Audio / Phone Call Icon */}
                   <button
+                    type="button"
                     disabled={!isAcceptedFriend}
                     onClick={() => handleStartCall("audio")}
+                    aria-label={isAcceptedFriend ? "Voice Call" : "Voice call locked until friend request is accepted"}
                     className={`w-10 h-10 rounded-full flex items-center justify-center transition-all ${
                       isAcceptedFriend
                         ? "text-white hover:bg-white/15 active:scale-95 cursor-pointer"
@@ -439,8 +460,11 @@ const MessageContainer = () => {
               {/* More options menu button */}
               <div className="relative">
                 <button
+                  type="button"
                   onClick={() => setShowMenu(!showMenu)}
-                  className="w-9 h-9 rounded-full flex items-center justify-center text-white hover:bg-white/15 transition-colors cursor-pointer"
+                  aria-label="Chat options menu"
+                  aria-expanded={showMenu}
+                  className="w-10 h-10 rounded-full flex items-center justify-center text-white hover:bg-white/15 transition-colors cursor-pointer"
                   title="More options"
                 >
                   <IoEllipsisVertical className="text-lg" />
@@ -596,10 +620,14 @@ const MessageContainer = () => {
           </div>
 
           {/* Group Details Modal */}
-          <GroupInfoModal
-            isOpen={isGroupInfoOpen}
-            onClose={() => setIsGroupInfoOpen(false)}
-          />
+          {isGroupInfoOpen && (
+            <Suspense fallback={null}>
+              <GroupInfoModal
+                isOpen={isGroupInfoOpen}
+                onClose={() => setIsGroupInfoOpen(false)}
+              />
+            </Suspense>
+          )}
         </div>
       ) : (
         /* Empty State / Desktop & Tablet Splash in Dark Aurora Theme */

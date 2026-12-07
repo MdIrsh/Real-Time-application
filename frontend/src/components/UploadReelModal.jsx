@@ -21,6 +21,7 @@ const UploadReelModal = ({ isOpen, onClose }) => {
   const [caption, setCaption] = useState("");
   const [musicTitle, setMusicTitle] = useState("");
   const [isUploading, setIsUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
   const [isMusicPickerOpen, setIsMusicPickerOpen] = useState(false);
   const [selectedSong, setSelectedSong] = useState(null);
   const [isPlayingPreview, setIsPlayingPreview] = useState(false);
@@ -37,8 +38,17 @@ const UploadReelModal = ({ isOpen, onClose }) => {
         audioPreviewRef.current = null;
       }
       setIsPlayingPreview(false);
+      return;
     }
-  }, [isOpen]);
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") {
+        if (audioPreviewRef.current) audioPreviewRef.current.pause();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -142,8 +152,7 @@ const UploadReelModal = ({ isOpen, onClose }) => {
       return;
     }
 
-    const token = localStorage.getItem("token");
-    const isDemo = authUser?._id === "demo-user-me" || !token;
+    const isDemo = authUser?._id === "demo-user-me";
 
     const addReelLocally = () => {
       const mockReel = {
@@ -183,6 +192,7 @@ const UploadReelModal = ({ isOpen, onClose }) => {
 
     try {
       setIsUploading(true);
+      setUploadProgress(5);
       const res = await axios.post(
         `${BASE_URL}/api/v1/reel/create`,
         {
@@ -193,10 +203,11 @@ const UploadReelModal = ({ isOpen, onClose }) => {
           musicCover: selectedMusicCover,
         },
         {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
           withCredentials: true,
+          onUploadProgress: (evt) => {
+            if (!evt?.total) return;
+            setUploadProgress(Math.min(99, Math.max(5, Math.round((evt.loaded * 100) / evt.total))));
+          },
         }
       );
 
@@ -226,6 +237,7 @@ const UploadReelModal = ({ isOpen, onClose }) => {
       }
     } finally {
       setIsUploading(false);
+      setUploadProgress(0);
     }
   };
 
@@ -239,6 +251,9 @@ const UploadReelModal = ({ isOpen, onClose }) => {
         className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-4 animate-fade-in select-none"
       >
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Create New Reel"
           onClick={(e) => e.stopPropagation()}
           className="relative w-full max-w-md bg-[#1a1a1a] text-white rounded-2xl shadow-2xl border border-white/10 overflow-hidden flex flex-col max-h-[92vh]"
         >
@@ -248,11 +263,13 @@ const UploadReelModal = ({ isOpen, onClose }) => {
               <span>🎬</span> Create New Reel
             </h3>
             <button
+              type="button"
               onClick={() => {
                 if (audioPreviewRef.current) audioPreviewRef.current.pause();
                 onClose();
               }}
-              className="p-1 rounded-full text-gray-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
+              aria-label="Close reel upload"
+              className="p-1.5 rounded-full text-gray-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
             >
               <IoClose size={22} />
             </button>
@@ -437,6 +454,21 @@ const UploadReelModal = ({ isOpen, onClose }) => {
                 className="w-full bg-white/10 text-white text-sm px-3.5 py-2.5 rounded-xl outline-hidden border border-white/10 focus:border-pink-500 placeholder-gray-500 resize-none"
               />
             </div>
+
+            {isUploading && (
+              <div className="w-full space-y-1">
+                <div className="flex justify-between text-[11px] font-semibold text-pink-400">
+                  <span>Uploading reel video...</span>
+                  <span>{uploadProgress}%</span>
+                </div>
+                <div className="w-full h-1.5 bg-white/10 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-gradient-to-r from-pink-500 to-purple-500 transition-all duration-150"
+                    style={{ width: `${uploadProgress}%` }}
+                  />
+                </div>
+              </div>
+            )}
 
             {/* Submit Button */}
             <button

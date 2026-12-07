@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { useSelector, useDispatch } from "react-redux";
 import {
   IoClose,
@@ -9,8 +9,10 @@ import {
   IoCheckmark,
   IoCamera,
   IoSparkles,
+  IoCreateOutline,
+  IoTrashOutline,
 } from "react-icons/io5";
-import { setSelectedGroup, updateGroup } from "../redux/groupSlice";
+import { setSelectedGroup, updateGroup, removeGroup } from "../redux/groupSlice";
 import { getAvatarUrl, handleImageError } from "../utils/avatar";
 import { BASE_URL } from "../config/api";
 import axios from "axios";
@@ -26,11 +28,27 @@ const GroupInfoModal = ({ isOpen, onClose }) => {
   const { authUser, otherUsers } = useSelector((store) => store.user);
 
   const [isAdding, setIsAdding] = useState(false);
+  const [isRenaming, setIsRenaming] = useState(false);
+  const [renameText, setRenameText] = useState("");
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const [selectedToAdd, setSelectedToAdd] = useState([]);
   const [loading, setLoading] = useState(false);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen || !selectedGroup) return null;
+
+  const adminId = selectedGroup.admin?._id || selectedGroup.admin;
+  const isCurrentUserAdmin = Boolean(
+    authUser?._id && adminId && String(adminId) === String(authUser._id)
+  );
 
   const existingMemberIds = (selectedGroup.participants || []).map((p) =>
     (p._id || p).toString()
@@ -140,6 +158,7 @@ const GroupInfoModal = ({ isOpen, onClose }) => {
         { withCredentials: true }
       );
       toast.success("Left group successfully");
+      dispatch(removeGroup(selectedGroup._id));
       dispatch(setSelectedGroup(null));
       onClose();
     } catch (err) {
@@ -149,15 +168,69 @@ const GroupInfoModal = ({ isOpen, onClose }) => {
     }
   };
 
-  const adminId = selectedGroup.admin?._id || selectedGroup.admin;
+  const handleRenameGroup = async (e) => {
+    e.preventDefault();
+    const trimmed = renameText.trim();
+    if (!trimmed || loading) return;
+    try {
+      setLoading(true);
+      const res = await axios.put(
+        `${BASE_URL}/api/v1/group/rename/${selectedGroup._id}`,
+        { name: trimmed },
+        { withCredentials: true }
+      );
+      if (res.data?.success && res.data.group) {
+        dispatch(updateGroup(res.data.group));
+        toast.success("Group renamed");
+        setIsRenaming(false);
+      }
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Failed to rename group");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleRemoveMember = async (memberId, memberName) => {
+    if (!memberId || loading) return;
+    if (!window.confirm(`Remove ${memberName || "this member"} from "${selectedGroup.name}"?`)) {
+      return;
+    }
+    try {
+      setLoading(true);
+      const res = await axios.post(
+        `${BASE_URL}/api/v1/group/remove-member/${selectedGroup._id}`,
+        { memberId },
+        { withCredentials: true }
+      );
+      if (res.data?.success && res.data.group) {
+        dispatch(updateGroup(res.data.group));
+        toast.success("Member removed");
+      }
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Failed to remove member");
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const isImageAvatar =
     selectedGroup.groupAvatar &&
     (selectedGroup.groupAvatar.startsWith("data:image") ||
       selectedGroup.groupAvatar.startsWith("http"));
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-4 animate-fade-in select-none">
-      <div className="relative w-full max-w-md bg-[#111b21] text-[#e9edef] rounded-2xl shadow-2xl border border-[#202c33] overflow-hidden flex flex-col max-h-[85vh]">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-4 animate-fade-in select-none"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Group Details"
+        onClick={(e) => e.stopPropagation()}
+        className="relative w-full max-w-md bg-[#111b21] text-[#e9edef] rounded-2xl shadow-2xl border border-[#202c33] overflow-hidden flex flex-col max-h-[85vh]"
+      >
         {/* Header */}
         <div className="px-4 py-3 bg-[#202c33] border-b border-[#2a3942] flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
@@ -165,8 +238,10 @@ const GroupInfoModal = ({ isOpen, onClose }) => {
             <h3 className="font-bold text-sm text-[#e9edef]">Group Details</h3>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-full flex items-center justify-center text-[#8696a0] hover:text-white hover:bg-[#2a3942] transition"
+            aria-label="Close group details"
+            className="w-8 h-8 rounded-full flex items-center justify-center text-[#8696a0] hover:text-white hover:bg-[#2a3942] transition cursor-pointer"
           >
             <IoClose size={20} />
           </button>
@@ -192,22 +267,66 @@ const GroupInfoModal = ({ isOpen, onClose }) => {
                 </div>
               )}
 
-              {/* Camera Icon Overlay Badge */}
-              <label
-                className="absolute bottom-0 right-0 w-8 h-8 bg-[#25d366] hover:bg-[#20ba59] text-[#0b141a] rounded-full flex items-center justify-center cursor-pointer shadow-lg active:scale-95 transition-transform border-2 border-[#111b21]"
-                title="Change Group DP"
-              >
-                <IoCamera size={16} />
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={handleAvatarUpload}
-                  className="hidden"
-                />
-              </label>
+              {/* Camera Icon Overlay Badge (Admin Only) */}
+              {isCurrentUserAdmin && (
+                <label
+                  className="absolute bottom-0 right-0 w-8 h-8 bg-[#25d366] hover:bg-[#20ba59] text-[#0b141a] rounded-full flex items-center justify-center cursor-pointer shadow-lg active:scale-95 transition-transform border-2 border-[#111b21]"
+                  title="Change Group DP"
+                >
+                  <IoCamera size={16} />
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleAvatarUpload}
+                    className="hidden"
+                  />
+                </label>
+              )}
             </div>
 
-            <h2 className="text-lg font-bold text-white">{selectedGroup.name}</h2>
+            {isRenaming ? (
+              <form onSubmit={handleRenameGroup} className="flex items-center gap-1.5 mt-1 w-full max-w-xs justify-center">
+                <input
+                  type="text"
+                  value={renameText}
+                  onChange={(e) => setRenameText(e.target.value)}
+                  className="flex-1 bg-[#202c33] text-white text-sm px-2.5 py-1 rounded-lg border border-[#25d366]/50 outline-hidden"
+                  maxLength={80}
+                  autoFocus
+                />
+                <button
+                  type="submit"
+                  disabled={loading || !renameText.trim()}
+                  className="px-2.5 py-1 bg-[#25d366] text-[#0b141a] font-bold text-xs rounded-lg cursor-pointer disabled:opacity-50"
+                >
+                  Save
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsRenaming(false)}
+                  className="px-2 py-1 bg-white/10 text-gray-200 text-xs rounded-lg cursor-pointer"
+                >
+                  Cancel
+                </button>
+              </form>
+            ) : (
+              <div className="flex items-center justify-center gap-1.5">
+                <h2 className="text-lg font-bold text-white">{selectedGroup.name}</h2>
+                {isCurrentUserAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRenameText(selectedGroup.name || "");
+                      setIsRenaming(true);
+                    }}
+                    className="p-1 text-[#8696a0] hover:text-[#25d366] transition cursor-pointer"
+                    title="Rename Group"
+                  >
+                    <IoCreateOutline size={15} />
+                  </button>
+                )}
+              </div>
+            )}
             {selectedGroup.description && (
               <p className="text-xs text-[#8696a0] mt-1 max-w-xs">
                 {selectedGroup.description}
@@ -219,27 +338,31 @@ const GroupInfoModal = ({ isOpen, onClose }) => {
                 {selectedGroup.participants?.length || 0} participants
               </span>
 
-              {/* Upload Photo Button */}
-              <label className="px-2.5 py-1 bg-[#202c33] hover:bg-[#26353d] text-[11px] font-semibold text-[#25d366] rounded-lg border border-[#25d366]/30 cursor-pointer flex items-center gap-1 transition active:scale-95 shadow-sm">
-                <IoCamera size={13} />
-                <span>Change DP</span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={handleAvatarUpload}
-                  className="hidden"
-                />
-              </label>
+              {isCurrentUserAdmin && (
+                <>
+                  {/* Upload Photo Button */}
+                  <label className="px-2.5 py-1 bg-[#202c33] hover:bg-[#26353d] text-[11px] font-semibold text-[#25d366] rounded-lg border border-[#25d366]/30 cursor-pointer flex items-center gap-1 transition active:scale-95 shadow-sm">
+                    <IoCamera size={13} />
+                    <span>Change DP</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleAvatarUpload}
+                      className="hidden"
+                    />
+                  </label>
 
-              {/* Emoji Picker Toggle */}
-              <button
-                type="button"
-                onClick={() => setShowEmojiPicker(!showEmojiPicker)}
-                className="px-2 py-1 bg-[#202c33] hover:bg-[#26353d] text-[11px] text-gray-300 rounded-lg border border-white/10 transition active:scale-95 flex items-center gap-1 cursor-pointer"
-              >
-                <IoSparkles size={12} className="text-amber-400" />
-                <span>Icons</span>
-              </button>
+                  {/* Emoji Picker Toggle */}
+                  <button
+                    type="button"
+                    onClick={() => setShowEmojiPicker(!showEmojiPicker)}
+                    className="px-2 py-1 bg-[#202c33] hover:bg-[#26353d] text-[11px] text-gray-300 rounded-lg border border-white/10 transition active:scale-95 flex items-center gap-1 cursor-pointer"
+                  >
+                    <IoSparkles size={12} className="text-amber-400" />
+                    <span>Icons</span>
+                  </button>
+                </>
+              )}
             </div>
 
             {/* Quick Emoji Presets Bar */}
@@ -265,7 +388,7 @@ const GroupInfoModal = ({ isOpen, onClose }) => {
               <h4 className="text-xs font-bold text-[#8696a0] uppercase tracking-wider">
                 Participants ({selectedGroup.participants?.length || 0})
               </h4>
-              {!isAdding && availableFriends.length > 0 && (
+              {isCurrentUserAdmin && !isAdding && availableFriends.length > 0 && (
                 <button
                   onClick={() => setIsAdding(true)}
                   className="text-xs font-semibold text-[#25d366] hover:underline flex items-center gap-1 cursor-pointer"
@@ -375,12 +498,25 @@ const GroupInfoModal = ({ isOpen, onClose }) => {
                       </div>
                     </div>
 
-                    {isAdmin && (
-                      <span className="text-[10px] font-bold text-[#25d366] bg-[#103629] px-2 py-0.5 rounded-full flex items-center gap-1 border border-[#25d366]/30">
-                        <IoShieldCheckmark size={11} />
-                        <span>Admin</span>
-                      </span>
-                    )}
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {isAdmin && (
+                        <span className="text-[10px] font-bold text-[#25d366] bg-[#103629] px-2 py-0.5 rounded-full flex items-center gap-1 border border-[#25d366]/30">
+                          <IoShieldCheckmark size={11} />
+                          <span>Admin</span>
+                        </span>
+                      )}
+                      {isCurrentUserAdmin && !isAdmin && !isMe && (
+                        <button
+                          type="button"
+                          disabled={loading}
+                          onClick={() => handleRemoveMember(pId, participant.fullName)}
+                          className="p-1.5 text-red-400 hover:text-red-300 hover:bg-red-500/10 rounded-lg transition cursor-pointer disabled:opacity-50"
+                          title="Remove member"
+                        >
+                          <IoTrashOutline size={14} />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 );
               })}

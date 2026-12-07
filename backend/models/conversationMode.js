@@ -1,5 +1,10 @@
 import mongoose from "mongoose";
 const conversationMode=new mongoose.Schema({
+  pairKey:{
+    type:String,
+    unique:true,
+    sparse:true,
+  },
   participants:[{
     type:mongoose.Schema.Types.ObjectId,
     ref:'User',
@@ -11,4 +16,7 @@ const conversationMode=new mongoose.Schema({
     
   }]
 },{timestamps:true});
+
+conversationMode.index({ participants: 1 });
+
 export const Conversation = mongoose.model("Conversation", conversationMode);

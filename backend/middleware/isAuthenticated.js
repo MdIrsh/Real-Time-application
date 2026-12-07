@@ -1,4 +1,6 @@
 import jwt from "jsonwebtoken";
+import { User } from "../models/userModel.js";
+import { isSessionActiveOnUser } from "../utils/authTokens.js";
 
 const isAuthenticated = async (req, res, next) => {
   try {
@@ -13,10 +15,9 @@ const isAuthenticated = async (req, res, next) => {
       }
     }
 
-    // 2. Fallback to cookie or custom token headers
+    // 2. Fallback to legacy non-cookie headers (never accept refresh cookie as access token)
     const token =
       bearerToken ||
-      req.cookies?.token ||
       req.headers["x-access-token"] ||
       req.headers["token"];
 
@@ -26,14 +27,28 @@ const isAuthenticated = async (req, res, next) => {
       });
     }
 
-    const decode = await jwt.verify(token, process.env.JWT_SECRET_KEY);
-    if (!decode) {
+    const decode = jwt.verify(token, process.env.JWT_SECRET_KEY);
+    if (!decode || !decode.userId) {
       return res.status(401).json({
         message: "Invalid token",
       });
     }
 
-    req.id = decode.userId;
+    const user = await User.findById(decode.userId)
+      .select("tokenVersion sessions")
+      .lean();
+    const sessionCheck = isSessionActiveOnUser(user, decode, {
+      expectedType: "access",
+    });
+    if (!sessionCheck.valid) {
+      return res.status(401).json({
+        message: sessionCheck.reason || "Session expired or revoked",
+      });
+    }
+
+    req.id = String(decode.userId);
+    req.sessionId = String(decode.sid);
+    req.tokenVersion = Number(decode.tv);
     next();
   } catch (error) {
     console.log("Authentication error:", error?.message || error);

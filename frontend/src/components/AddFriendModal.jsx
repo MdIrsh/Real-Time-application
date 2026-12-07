@@ -17,6 +17,7 @@ const AddFriendModal = ({ isOpen, onClose, hookActions }) => {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [searchError, setSearchError] = useState("");
   const [actionLoading, setActionLoading] = useState({});
   const dispatch = useDispatch();
 
@@ -24,19 +25,27 @@ const AddFriendModal = ({ isOpen, onClose, hookActions }) => {
     if (!isOpen) {
       setQuery("");
       setResults([]);
+      setSearchError("");
       return;
     }
-  }, [isOpen]);
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, onClose]);
 
   // Debounced search
   useEffect(() => {
     if (!query.trim()) {
       setResults([]);
+      setSearchError("");
       return;
     }
 
     const timer = setTimeout(async () => {
       setLoading(true);
+      setSearchError("");
       try {
         axios.defaults.withCredentials = true;
         const res = await axios.get(
@@ -45,6 +54,7 @@ const AddFriendModal = ({ isOpen, onClose, hookActions }) => {
         setResults(Array.isArray(res.data) ? res.data : []);
       } catch (err) {
         console.error("Search users error:", err);
+        setSearchError(err?.response?.data?.message || "Couldn't search users right now.");
       } finally {
         setLoading(false);
       }
@@ -59,11 +69,11 @@ const AddFriendModal = ({ isOpen, onClose, hookActions }) => {
     setActionLoading((prev) => ({ ...prev, [user._id]: true }));
     const res = await hookActions.sendRequest(user._id);
     if (res?.success) {
-      // Update local state to reflect sent
+      const nextRel = res?.data?.status === "accepted" ? "friends" : "sent";
       setResults((prev) =>
         prev.map((item) =>
           item._id === user._id
-            ? { ...item, relationship: "sent" }
+            ? { ...item, relationship: nextRel }
             : item
         )
       );
@@ -93,8 +103,17 @@ const AddFriendModal = ({ isOpen, onClose, hookActions }) => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-fadeIn">
-      <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-gray-100">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-fadeIn"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Add Friend"
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] border border-gray-100"
+      >
         {/* Header */}
         <div className="bg-[#f0f2f5] px-5 py-4 flex items-center justify-between border-b border-gray-200">
           <div className="flex items-center gap-2">
@@ -111,8 +130,10 @@ const AddFriendModal = ({ isOpen, onClose, hookActions }) => {
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-full flex items-center justify-center text-gray-500 hover:bg-gray-200 transition-colors"
+            aria-label="Close add friend modal"
+            className="w-8 h-8 rounded-full flex items-center justify-center text-gray-500 hover:bg-gray-200 transition-colors cursor-pointer"
           >
             <IoClose className="text-xl" />
           </button>
@@ -154,6 +175,17 @@ const AddFriendModal = ({ isOpen, onClose, hookActions }) => {
               <p className="text-xs max-w-xs text-gray-500">
                 Type a username or full name above to find registered users and send friend requests.
               </p>
+            </div>
+          ) : searchError ? (
+            <div className="flex flex-col items-center justify-center py-10 text-center text-red-600">
+              <p className="text-xs font-semibold mb-1">{searchError}</p>
+              <button
+                type="button"
+                onClick={() => setQuery((q) => `${q}`)}
+                className="text-xs text-emerald-700 font-semibold hover:underline cursor-pointer"
+              >
+                Try editing your query
+              </button>
             </div>
           ) : results.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-12 text-center text-gray-500">

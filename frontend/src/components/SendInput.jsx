@@ -3,7 +3,15 @@ import { IoSend, IoAttachOutline, IoBarChartOutline, IoDocumentTextOutline } fro
 import { BsPlusLg, BsCamera, BsMicFill, BsEmojiSmile, BsTrash, BsImage } from "react-icons/bs";
 import axios from "axios";
 import { useDispatch, useSelector } from "react-redux";
-import { setMessages, setLastMessage, markMessageDelivered, clearReplyingMessage } from "../redux/messageSlice";
+import {
+  addMessage,
+  replaceOptimisticMessage,
+  removeOptimisticMessage,
+  setMessages,
+  setLastMessage,
+  markMessageDelivered,
+  clearReplyingMessage,
+} from "../redux/messageSlice";
 import { addGroupMessage } from "../redux/groupSlice";
 import { openCamera } from "../redux/cameraSlice";
 import { generateAiReply } from "../utils/metaAi";
@@ -26,6 +34,7 @@ const SendInput = () => {
   const [showPollModal, setShowPollModal] = useState(false);
   const [pollQuestion, setPollQuestion] = useState("");
   const [pollOptions, setPollOptions] = useState(["", ""]);
+  const [uploadProgress, setUploadProgress] = useState(null);
 
   const fileInputRef = useRef(null);
   const inputRef = useRef(null);
@@ -134,10 +143,29 @@ const SendInput = () => {
         ? "📷 Shared an image"
         : "");
 
+    const clientMessageId =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `cmsg-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+    const hasAttachment = Boolean(imageUrl || audioUrl || fileObj);
+    const makeProgressConfig = () => ({
+      withCredentials: true,
+      ...(hasAttachment
+        ? {
+            onUploadProgress: (evt) => {
+              if (!evt?.total) return;
+              const pct = Math.min(99, Math.max(5, Math.round((evt.loaded * 100) / evt.total)));
+              setUploadProgress(pct);
+            },
+          }
+        : {}),
+    });
+
     // Special handling for Group Chat
     if (selectedGroup?._id) {
       try {
-        const token = localStorage.getItem("token");
+        if (hasAttachment) setUploadProgress(5);
         const res = await axios.post(
           `${BASE_URL}/api/v1/group/send/${selectedGroup._id}`,
           {
@@ -148,18 +176,18 @@ const SendInput = () => {
             file: fileObj || null,
             poll: pollObj || null,
             replyTo: replySnapshot,
+            clientMessageId,
           },
-          {
-            headers: token ? { Authorization: `Bearer ${token}` } : {},
-            withCredentials: true,
-          }
+          makeProgressConfig()
         );
         if (res.data?.success && res.data.message) {
           dispatch(addGroupMessage(res.data.message));
         }
       } catch (err) {
         console.error("sendGroupMessage error:", err);
-        toast.error("Failed to send message to group");
+        toast.error(err.response?.data?.message || "Failed to send message to group");
+      } finally {
+        setUploadProgress(null);
       }
       return;
     }
@@ -214,8 +242,10 @@ const SendInput = () => {
     }
 
     // User-to-user message (demo contacts or real backend)
+    const tempId = `user-msg-${clientMessageId}`;
     const userMsg = {
-      _id: `user-msg-${Date.now()}`,
+      _id: tempId,
+      clientMessageId,
       senderId: authUser?._id || "demo-user-me",
       receiverId: selectedUser?._id,
       isMe: true,
@@ -233,7 +263,7 @@ const SendInput = () => {
 
     const currentList = messages || [];
     const updatedMessages = [...currentList, userMsg];
-    dispatch(setMessages(updatedMessages));
+    dispatch(addMessage(userMsg));
     dispatch(
       setLastMessage({
         userId: selectedUser._id,
@@ -300,7 +330,7 @@ const SendInput = () => {
 
     // Real backend message if not demo contact
     try {
-      const token = localStorage.getItem("token");
+      if (hasAttachment) setUploadProgress(5);
       const res = await axios.post(
         `${BASE_URL}/api/v1/message/send/${selectedUser._id}`,
         {
@@ -311,31 +341,33 @@ const SendInput = () => {
           file: fileObj || null,
           poll: pollObj || null,
           replyTo: replySnapshot,
+          clientMessageId,
         },
         {
           headers: {
             "Content-Type": "application/json",
-            ...(token ? { Authorization: `Bearer ${token}` } : {}),
           },
-          withCredentials: true,
+          ...makeProgressConfig(),
         }
       );
       if (res?.data?.newMessage) {
         const newMsgObj = {
           ...res.data.newMessage,
-          image: imageUrl || null,
-          audio: audioUrl || null,
-          audioDuration: audioDuration || 0,
+          image: imageUrl || res.data.newMessage.image || null,
+          audio: audioUrl || res.data.newMessage.audio || null,
+          audioDuration: audioDuration || res.data.newMessage.audioDuration || 0,
           file: fileObj || res.data.newMessage.file || null,
           poll: pollObj || res.data.newMessage.poll || null,
           isMe: true,
           delivered: res.data.newMessage.delivered || false,
           seen: res.data.newMessage.seen || false,
         };
-        dispatch(setMessages([...updatedMessages.slice(0, -1), newMsgObj]));
+        dispatch(replaceOptimisticMessage({ tempId, message: newMsgObj }));
       }
     } catch (error) {
-      console.log("Backend offline, message kept in local chat state:", error);
+      console.error("Failed to send message:", error);
+      dispatch(removeOptimisticMessage(tempId));
+      toast.error(error?.response?.data?.message || "Failed to send message");
     }
   };
 
@@ -791,6 +823,28 @@ const SendInput = () => {
         </div>
       )}
 
+      {/* Media / Audio Upload Progress Bar */}
+      {uploadProgress !== null && (
+        <div
+          role="progressbar"
+          aria-valuenow={uploadProgress}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          className="mx-3 mb-1.5 bg-white border border-blue-100 rounded-xl px-3 py-1.5 shadow-xs"
+        >
+          <div className="flex items-center justify-between text-[11px] font-semibold text-[#1d4ed8] mb-1">
+            <span>Uploading media...</span>
+            <span>{uploadProgress}%</span>
+          </div>
+          <div className="w-full h-1.5 bg-blue-100 rounded-full overflow-hidden">
+            <div
+              className="h-full bg-gradient-to-r from-[#1d4ed8] to-[#3b82f6] transition-all duration-150"
+              style={{ width: `${uploadProgress}%` }}
+            />
+          </div>
+        </div>
+      )}
+
       {/* Main Input Form matching screenshot */}
       <form
         onSubmit={onSubmitHandler}
@@ -856,6 +910,7 @@ const SendInput = () => {
                 setShowEmojiPicker(false);
                 setShowAttachMenu((prev) => !prev);
               }}
+              aria-label="Open attachments menu"
               className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-gradient-to-tr from-[#1d4ed8] to-[#2563eb] hover:brightness-110 active:scale-95 text-white flex items-center justify-center shadow-[0_3px_10px_rgba(37,99,235,0.4)] transition-all shrink-0 cursor-pointer"
               title="More options (Photo, Camera, Voice)"
             >
@@ -869,6 +924,7 @@ const SendInput = () => {
                 value={message}
                 onChange={handleInputChange}
                 type="text"
+                aria-label="Type a message"
                 placeholder={
                   selectedUser?._id === "meta-ai"
                     ? "Ask Meta AI anything..."
@@ -885,6 +941,7 @@ const SendInput = () => {
                     setShowAttachMenu(false);
                     setShowEmojiPicker(!showEmojiPicker);
                   }}
+                  aria-label="Toggle emoji picker"
                   className={`${
                     showEmojiPicker ? "text-[#2563eb]" : "text-[#475569]"
                   } hover:text-[#1d4ed8] transition-colors cursor-pointer`}
@@ -896,6 +953,7 @@ const SendInput = () => {
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
+                  aria-label="Attach photo"
                   className="text-[#475569] hover:text-[#1d4ed8] transition-colors cursor-pointer"
                   title="Attach Photo"
                 >
@@ -913,6 +971,7 @@ const SendInput = () => {
                   inputRef.current?.focus();
                 }
               }}
+              aria-label="Send message"
               className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full ${
                 selectedUser?._id === "meta-ai"
                   ? "bg-gradient-to-tr from-[#0064e0] to-[#ff007f] hover:opacity-90"

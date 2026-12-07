@@ -1,41 +1,110 @@
+import mongoose from "mongoose";
 import { Status } from "../models/statusModel.js";
 import { User } from "../models/userModel.js";
 import { io } from "../socket/socket.js";
+import { fetchSafeAudioStream, SsrfBlockedError } from "../utils/ssrfGuard.js";
 
-// Fetch all active statuses created by REAL registered users (past 24h)
+const isValidObjectId = (id) => mongoose.Types.ObjectId.isValid(String(id || ""));
+const STATUS_TTL_MS = 24 * 60 * 60 * 1000;
+let dummyCleanupDone = false;
+let dummyCleanupPromise = null;
+
+const purgeLegacyDummyStatusesOnce = async () => {
+  if (dummyCleanupDone) return;
+  if (dummyCleanupPromise) return dummyCleanupPromise;
+  dummyCleanupPromise = (async () => {
+    try {
+      await Status.deleteMany({
+        $or: [
+          { user: null },
+          { user: { $exists: false } },
+          {
+            userName: {
+              $in: [
+                "Pooja Sharma",
+                "Vikram Malhotra",
+                "Neha Verma",
+                "Aman Khan",
+                "Simran Kaur",
+              ],
+            },
+          },
+        ],
+      });
+      dummyCleanupDone = true;
+    } finally {
+      dummyCleanupPromise = null;
+    }
+  })();
+  return dummyCleanupPromise;
+};
+
+const isStatusExpired = (statusDoc) => {
+  if (!statusDoc?.createdAt) return false;
+  return Date.now() - new Date(statusDoc.createdAt).getTime() >= STATUS_TTL_MS;
+};
+
+const getFriendRoomList = (userId, friends = []) => {
+  const rooms = new Set([`user:${String(userId)}`]);
+  for (const fId of friends || []) {
+    if (fId) rooms.add(`user:${String(fId._id || fId)}`);
+  }
+  return Array.from(rooms);
+};
+
+const canAccessStatus = async (statusDoc, viewerId) => {
+  if (!statusDoc?.user) return false;
+  const ownerId = String(statusDoc.user?._id || statusDoc.user);
+  if (ownerId === String(viewerId)) return true;
+
+  const [viewer, owner] = await Promise.all([
+    User.findById(viewerId).select("friends").lean(),
+    User.findById(ownerId).select("friends").lean(),
+  ]);
+
+  const viewerHasOwner = Boolean(
+    viewer?.friends?.some((f) => String(f) === ownerId)
+  );
+  const ownerHasViewer = Boolean(
+    owner?.friends?.some((f) => String(f) === String(viewerId))
+  );
+  return viewerHasOwner && ownerHasViewer;
+};
+
+// Fetch active statuses strictly from self + accepted friends (past 24h)
 export const getAllStatuses = async (req, res) => {
   try {
+    res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, private");
     const currentUserId = req.id;
 
-    // Purge any lingering dummy/demo statuses so only real users appear
-    await Status.deleteMany({
-      $or: [
-        { user: null },
-        { user: { $exists: false } },
-        {
-          userName: {
-            $in: [
-              "Pooja Sharma",
-              "Vikram Malhotra",
-              "Neha Verma",
-              "Aman Khan",
-              "Simran Kaur",
-            ],
-          },
-        },
-      ],
-    });
+    // One-time startup purge instead of running a write lock deleteMany on every read
+    await purgeLegacyDummyStatusesOnce();
 
-    // Fetch user and contact statuses from past 24 hours (REAL users only)
+    const currentUser = await User.findById(currentUserId).select("friends").lean();
+    const candidateFriendIds = (currentUser?.friends || []).map((id) => String(id));
+    let mutualFriendIds = candidateFriendIds;
+    if (candidateFriendIds.length > 0) {
+      const mutualDocs = await User.find({
+        _id: { $in: candidateFriendIds },
+        friends: currentUserId,
+      })
+        .select("_id")
+        .lean();
+      mutualFriendIds = mutualDocs.map((u) => String(u._id));
+    }
+    const visibleAuthorIds = [currentUserId, ...mutualFriendIds];
+
+    // Fetch only own + accepted friends' statuses from past 24 hours
     const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
     const allStatuses = await Status.find({
-      user: { $ne: null, $exists: true },
+      user: { $in: visibleAuthorIds },
       createdAt: { $gte: oneDayAgo },
     })
       .populate("user", "fullName username profilePhoto")
       .populate("viewers.user", "fullName username profilePhoto")
       .populate("reactions.user", "fullName username profilePhoto")
-      .sort({ createdAt: -1 });
+      .sort({ createdAt: -1 })
+      .lean();
 
     // Deduplicate viewers on each status so every viewer appears at most once (WhatsApp standard)
     const deduplicateStatusViewers = (statusList) => {
@@ -85,7 +154,9 @@ export const createStatus = async (req, res) => {
     const authorId = req.id;
     const { mediaUrl, mediaType, caption, bgColor, song } = req.body;
 
-    const user = await User.findById(authorId);
+    const user = await User.findById(authorId)
+      .select("fullName username profilePhoto friends")
+      .lean();
     if (!user) {
       return res.status(404).json({ message: "User not found" });
     }
@@ -106,13 +177,19 @@ export const createStatus = async (req, res) => {
       viewers: [],
     });
 
-    const populatedStatus = await Status.findById(newStatus._id).populate(
-      "user",
-      "fullName username profilePhoto"
-    );
+    const populatedStatus = {
+      ...newStatus.toObject(),
+      user: {
+        _id: user._id,
+        fullName: user.fullName,
+        username: user.username,
+        profilePhoto: user.profilePhoto,
+      },
+    };
 
     try {
-      io.emit("newStatus", populatedStatus);
+      const targetRooms = getFriendRoomList(authorId, user.friends);
+      io.to(targetRooms).emit("newStatus", populatedStatus);
     } catch (e) {
       console.error("Socket emit newStatus error:", e);
     }
@@ -133,9 +210,21 @@ export const viewStatus = async (req, res) => {
     const userId = req.id;
     const { statusId } = req.params;
 
+    if (!isValidObjectId(statusId)) {
+      return res.status(400).json({ message: "Invalid status ID" });
+    }
+
     const status = await Status.findById(statusId);
     if (!status) {
       return res.status(404).json({ message: "Status not found" });
+    }
+    if (isStatusExpired(status)) {
+      return res.status(410).json({ message: "Status has expired" });
+    }
+
+    const allowed = await canAccessStatus(status, userId);
+    if (!allowed) {
+      return res.status(403).json({ message: "Not authorized to view this status" });
     }
 
     // Find existing view by this user
@@ -153,9 +242,13 @@ export const viewStatus = async (req, res) => {
       status.viewers.push({ user: userId, viewedAt: new Date() });
       await status.save();
 
-      // Emit real-time statusViewed event so the author sees the view instantly
+      // Emit real-time statusViewed event only to status owner and viewer
       try {
-        io.emit("statusViewed", {
+        const ownerId = String(status.user?._id || status.user);
+        const rooms = Array.from(
+          new Set([`user:${ownerId}`, `user:${String(userId)}`])
+        );
+        io.to(rooms).emit("statusViewed", {
           statusId,
           viewer: {
             user: viewerUser,
@@ -204,9 +297,21 @@ export const reactToStatus = async (req, res) => {
     const { statusId } = req.params;
     const { emoji = "❤️" } = req.body;
 
+    if (!isValidObjectId(statusId)) {
+      return res.status(400).json({ message: "Invalid status ID" });
+    }
+
     const status = await Status.findById(statusId);
     if (!status) {
       return res.status(404).json({ message: "Status not found" });
+    }
+    if (isStatusExpired(status)) {
+      return res.status(410).json({ message: "Status has expired" });
+    }
+
+    const allowed = await canAccessStatus(status, userId);
+    if (!allowed) {
+      return res.status(403).json({ message: "Not authorized to react to this status" });
     }
 
     if (!status.reactions) status.reactions = [];
@@ -234,9 +339,13 @@ export const reactToStatus = async (req, res) => {
     };
 
     try {
-      io.emit("statusReacted", {
+      const ownerId = String(status.user?._id || status.user);
+      const rooms = Array.from(
+        new Set([`user:${ownerId}`, `user:${String(userId)}`])
+      );
+      io.to(rooms).emit("statusReacted", {
         statusId,
-        statusOwnerId: String(status.user),
+        statusOwnerId: ownerId,
         reaction: reactionObj,
       });
     } catch (e) {
@@ -259,19 +368,28 @@ export const deleteStatus = async (req, res) => {
     const userId = req.id;
     const { statusId } = req.params;
 
+    if (!isValidObjectId(statusId)) {
+      return res.status(400).json({ message: "Invalid status ID" });
+    }
+
     const status = await Status.findById(statusId);
     if (!status) {
       return res.status(404).json({ message: "Status not found" });
+    }
+    if (isStatusExpired(status)) {
+      return res.status(410).json({ message: "Status has expired" });
     }
 
     if (String(status.user) !== String(userId)) {
       return res.status(403).json({ message: "Unauthorized to delete status" });
     }
 
+    const owner = await User.findById(userId).select("friends").lean();
     await Status.findByIdAndDelete(statusId);
 
     try {
-      io.emit("statusDeleted", statusId);
+      const targetRooms = getFriendRoomList(userId, owner?.friends);
+      io.to(targetRooms).emit("statusDeleted", statusId);
     } catch (e) {
       console.error("Socket emit statusDeleted error:", e);
     }
@@ -315,6 +433,7 @@ export const searchSongs = async (req, res) => {
       const autoUrl = `https://www.jiosaavn.com/api.php?__call=autocomplete.get&_format=json&_marker=0&cc=in&includeMetaTags=1&query=${encodeURIComponent(q)}`;
       const autoRes = await fetch(autoUrl, {
         headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" },
+        signal: AbortSignal.timeout(8000),
       });
       if (autoRes.ok) {
         const autoData = await autoRes.json();
@@ -357,6 +476,7 @@ export const searchSongs = async (req, res) => {
         const searchUrl = `https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&cc=in&includeMetaTags=1&p=1&n=25&q=${encodeURIComponent(q)}`;
         const searchRes = await fetch(searchUrl, {
           headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" },
+          signal: AbortSignal.timeout(8000),
         });
         if (searchRes.ok) {
           const searchData = await searchRes.json();
@@ -406,38 +526,34 @@ export const searchSongs = async (req, res) => {
 
 // Reliable Audio Streaming Proxy:
 // Solves ISP blocks, ad-blocker domain filters, and browser CORS issues for JioTune MP3 previews
+// Hardened with strict SSRF domain allowlist, private IP blocking, redirect blocking, timeout, and size cap
 export const streamAudio = async (req, res) => {
   try {
     const { url } = req.query;
-    if (!url) {
-      return res.status(400).send("No audio URL provided");
-    }
+    const { buffer, contentType, contentLength } = await fetchSafeAudioStream(url);
 
-    const audioRes = await fetch(url, {
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-      },
-    });
-
-    if (!audioRes.ok) {
-      return res.status(audioRes.status).send("Failed to fetch audio stream");
-    }
-
-    res.setHeader(
-      "Content-Type",
-      audioRes.headers.get("content-type") || "audio/mpeg"
-    );
-    res.setHeader("Access-Control-Allow-Origin", "*");
+    res.setHeader("Content-Type", contentType);
+    res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Cache-Control", "public, max-age=86400");
-    if (audioRes.headers.get("content-length")) {
-      res.setHeader("Content-Length", audioRes.headers.get("content-length"));
+    if (contentLength) {
+      res.setHeader("Content-Length", String(contentLength));
     }
 
-    const arrayBuffer = await audioRes.arrayBuffer();
-    return res.send(Buffer.from(arrayBuffer));
+    return res.send(buffer);
   } catch (error) {
-    console.error("streamAudio error:", error);
+    if (error instanceof SsrfBlockedError) {
+      return res.status(error.statusCode).json({
+        message: error.message,
+        success: false,
+      });
+    }
+    if (error?.name === "TimeoutError" || error?.name === "AbortError") {
+      return res.status(504).json({
+        message: "Upstream audio stream timed out",
+        success: false,
+      });
+    }
+    console.error("streamAudio error:", error?.message || error);
     return res.status(500).send("Error streaming audio");
   }
 };

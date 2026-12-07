@@ -6,12 +6,13 @@ import { IoPeople, IoChevronForward } from "react-icons/io5";
 
 const GroupItem = ({ group }) => {
   const dispatch = useDispatch();
-  const { selectedGroup, groupUnreadCounts } = useSelector((store) => store.group);
+  const isSelected = useSelector((store) => store.group.selectedGroup?._id === group?._id);
+  const unreadCount = useSelector((store) =>
+    group?._id ? store.group.groupUnreadCounts?.[group._id] || 0 : 0
+  );
 
-  const isSelected = selectedGroup?._id === group?._id;
   const participantCount = group?.participants?.length || 0;
   const lastMsg = group?.lastMessage;
-  const unreadCount = groupUnreadCounts?.[group?._id] || 0;
 
   const formattedTime = lastMsg?.time
     ? new Date(lastMsg.time).toLocaleTimeString([], {
@@ -49,6 +50,8 @@ const GroupItem = ({ group }) => {
           <img
             src={group.groupAvatar}
             alt={group.name}
+            loading="lazy"
+            decoding="async"
             className="w-12 h-12 rounded-full object-cover border border-[#1e2c4f] shadow-xs"
           />
         ) : (
@@ -110,4 +113,4 @@ const GroupItem = ({ group }) => {
   );
 };
 
-export default GroupItem;
+export default React.memo(GroupItem);

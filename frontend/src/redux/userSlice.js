@@ -14,6 +14,8 @@ const userSlice = createSlice({
   initialState: {
     authUser: getInitialAuthUser(),
     otherUsers: null, // Accepted friends list
+    friendsLoading: false,
+    friendsError: null,
     selectedUser: null,
     onlineUsers: null,
     userStatuses: {}, // { [userId]: "Online" | "Away" | "Offline" }
@@ -25,23 +27,34 @@ const userSlice = createSlice({
   },
   reducers: {
     setAuthUser: (state, action) => {
-      state.authUser = action.payload;
-      try {
-        if (action.payload) {
-          localStorage.setItem("chat-user", JSON.stringify(action.payload));
-          if (action.payload.token) {
-            localStorage.setItem("token", action.payload.token);
-          }
-        } else {
+      if (action.payload) {
+        const { token, accessToken, refreshToken, ...safeUser } = action.payload;
+        state.authUser = safeUser;
+        try {
+          localStorage.setItem("chat-user", JSON.stringify(safeUser));
+          localStorage.removeItem("token");
+        } catch (e) {
+          console.error("Error updating localStorage for user:", e);
+        }
+      } else {
+        state.authUser = null;
+        try {
           localStorage.removeItem("chat-user");
           localStorage.removeItem("token");
+        } catch (e) {
+          console.error("Error clearing localStorage for user:", e);
         }
-      } catch (e) {
-        console.error("Error updating localStorage for user:", e);
       }
     },
     setOtherUsers: (state, action) => {
       state.otherUsers = action.payload;
+      state.friendsLoading = false;
+      state.friendsError = null;
+    },
+    setFriendsState: (state, action) => {
+      const { loading, error } = action.payload || {};
+      if (typeof loading === "boolean") state.friendsLoading = loading;
+      if (error !== undefined) state.friendsError = error;
     },
     setSelectedUser: (state, action) => {
       state.selectedUser = action.payload;
@@ -196,6 +209,7 @@ const userSlice = createSlice({
 export const {
   setAuthUser,
   setOtherUsers,
+  setFriendsState,
   setSelectedUser,
   setOnlineUsers,
   setUserTyping,

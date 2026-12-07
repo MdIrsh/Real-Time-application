@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useCallback } from "react";
 import axios from "axios";
 import { useDispatch, useSelector } from "react-redux";
 import { setGroups, addGroup } from "../redux/groupSlice";
@@ -9,33 +9,31 @@ const useGetMyGroups = () => {
   const { authUser } = useSelector((store) => store.user);
   const { socket } = useSelector((store) => store.socket);
 
-  useEffect(() => {
-    if (!authUser?._id) return;
+  const fetchGroups = useCallback(async () => {
+    if (!authUser?._id || authUser._id === "demo-user-me") return;
+    try {
+      const res = await axios.get(`${BASE_URL}/api/v1/group/all`, {
+        withCredentials: true,
+      });
+      if (res.data?.success && res.data.groups) {
+        dispatch(setGroups(res.data.groups));
 
-    const fetchGroups = async () => {
-      try {
-        const res = await axios.get(`${BASE_URL}/api/v1/group/all`, {
-          withCredentials: true,
-        });
-        if (res.data?.success && res.data.groups) {
-          dispatch(setGroups(res.data.groups));
-
-          // Join socket chat rooms for each group to receive real-time updates
-          if (socket) {
-            res.data.groups.forEach((grp) => {
-              socket.emit("joinGroupChat", { groupId: grp._id });
-            });
-          }
+        if (socket) {
+          res.data.groups.forEach((grp) => {
+            socket.emit("joinGroupChat", { groupId: grp._id });
+          });
         }
-      } catch (err) {
-        console.error("fetchGroups error:", err);
       }
-    };
+    } catch (err) {
+      console.error("fetchGroups error:", err);
+    }
+  }, [authUser?._id, socket, dispatch]);
 
+  useEffect(() => {
     fetchGroups();
-  }, [authUser, socket, dispatch]);
+  }, [fetchGroups]);
 
-  // Listen to newGroupCreated event via socket
+  // Listen to newGroupCreated and reconnect room restoration via socket
   useEffect(() => {
     if (!socket) return;
 
@@ -45,12 +43,18 @@ const useGetMyGroups = () => {
       socket.emit("joinGroupChat", { groupId: newGroup._id });
     };
 
+    const handleReconnect = () => {
+      fetchGroups();
+    };
+
     socket.on("newGroupCreated", handleNewGroup);
+    socket.on("connect", handleReconnect);
 
     return () => {
       socket.off("newGroupCreated", handleNewGroup);
+      socket.off("connect", handleReconnect);
     };
-  }, [socket, dispatch]);
+  }, [socket, dispatch, fetchGroups]);
 };
 
 export default useGetMyGroups;

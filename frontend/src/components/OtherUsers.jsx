@@ -14,20 +14,52 @@ import {
 import { FaWhatsapp } from "react-icons/fa";
 
 const OtherUsers = ({ search = "", onOpenAddModal, activeFilter = "all" }) => {
-  useGetOtherUsers();
+  const { refetch: refetchFriends } = useGetOtherUsers();
   useGetMyGroups();
 
   const dispatch = useDispatch();
-  const { otherUsers, authUser, onlineUsers } = useSelector((store) => store.user);
-  const { groups } = useSelector((store) => store.group);
+  const otherUsers = useSelector((store) => store.user.otherUsers);
+  const friendsLoading = useSelector((store) => store.user.friendsLoading);
+  const friendsError = useSelector((store) => store.user.friendsError);
+  const authUsername = useSelector((store) => store.user.authUser?.username);
+  const onlineUsers = useSelector((store) => store.user.onlineUsers);
+  const groups = useSelector((store) => store.group.groups);
   const [groupCategory, setGroupCategory] = useState("All");
-  const { unreadCounts } = useSelector((store) => store.message);
+  const unreadCounts = useSelector((store) => store.message.unreadCounts);
 
-  if (otherUsers === null) {
+  if (friendsError && (!otherUsers || otherUsers.length === 0)) {
     return (
-      <div className="flex flex-col items-center justify-center h-44 text-[#8ea2c6] text-xs bg-transparent">
-        <div className="w-5 h-5 border-2 border-blue-500 border-t-transparent rounded-full animate-spin mb-2"></div>
-        <span>Loading chats...</span>
+      <div className="mx-1 my-3 p-4 rounded-2xl bg-red-950/30 border border-red-500/30 text-center flex flex-col items-center gap-2">
+        <p className="text-xs font-semibold text-red-200">{friendsError}</p>
+        <p className="text-[11px] text-[#8ea2c6]">
+          Check your connection and try loading conversations again.
+        </p>
+        <button
+          type="button"
+          onClick={refetchFriends}
+          className="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition active:scale-95 cursor-pointer"
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
+
+  if (friendsLoading || otherUsers === null) {
+    return (
+      <div className="flex flex-col gap-2 py-1" aria-label="Loading conversations">
+        {[0, 1, 2, 3, 4].map((idx) => (
+          <div
+            key={idx}
+            className="flex items-center gap-3 p-2.5 rounded-2xl bg-[#0d1629]/60 border border-[#1d2b4f]/50 animate-pulse"
+          >
+            <div className="w-11 h-11 rounded-full bg-[#1a284a] shrink-0" />
+            <div className="flex-1 space-y-2 min-w-0">
+              <div className="h-3.5 bg-[#1a284a] rounded w-2/3" />
+              <div className="h-2.5 bg-[#16223e] rounded w-1/2" />
+            </div>
+          </div>
+        ))}
       </div>
     );
   }
@@ -176,7 +208,7 @@ const OtherUsers = ({ search = "", onOpenAddModal, activeFilter = "all" }) => {
   // Pure clean inbox if 0 accepted friends and 0 groups!
   if (otherUsers.length === 0 && (!groups || groups.length === 0)) {
     const inviteText = encodeURIComponent(
-      `Hey! Connect with me on our real-time video & audio calling chat app: https://real-time-application-cyan.vercel.app\n\nMy Username is: "${authUser?.username || "User"}"\n(Search my username to start calling!)`
+      `Hey! Connect with me on our real-time video & audio calling chat app: https://real-time-application-cyan.vercel.app\n\nMy Username is: "${authUsername || "User"}"\n(Search my username to start calling!)`
     );
 
     return (

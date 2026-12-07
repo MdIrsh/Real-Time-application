@@ -36,17 +36,26 @@ const UploadStatusModal = ({ isOpen, onClose, initialType = "image" }) => {
   const [mediaPreview, setMediaPreview] = useState("");
   const [mediaData, setMediaData] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
   const [isPreviewPlaying, setIsPreviewPlaying] = useState(false);
   const previewAudioRef = useRef(null);
   const fileInputRef = useRef(null);
   const dispatch = useDispatch();
   const { authUser } = useSelector((store) => store.user);
 
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
     if (isOpen) {
       setStatusType(initialType);
     }
+    const onKeyDown = (e) => {
+      if (isOpen && e.key === "Escape") onCloseRef.current?.();
+    };
+    window.addEventListener("keydown", onKeyDown);
     return () => {
+      window.removeEventListener("keydown", onKeyDown);
       if (previewAudioRef.current) {
         previewAudioRef.current.pause();
       }
@@ -171,8 +180,7 @@ const UploadStatusModal = ({ isOpen, onClose, initialType = "image" }) => {
       return;
     }
 
-    const token = localStorage.getItem("token");
-    const isDemo = authUser?._id === "demo-user-me" || !token;
+    const isDemo = authUser?._id === "demo-user-me";
 
     // Helper to add status in Redux
     const addStatusLocally = (customId = null) => {
@@ -216,6 +224,7 @@ const UploadStatusModal = ({ isOpen, onClose, initialType = "image" }) => {
 
     try {
       setIsSubmitting(true);
+      setUploadProgress(5);
       const res = await axios.post(
         `${BASE_URL}/api/v1/status/create`,
         {
@@ -233,10 +242,11 @@ const UploadStatusModal = ({ isOpen, onClose, initialType = "image" }) => {
             : null,
         },
         {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
           withCredentials: true,
+          onUploadProgress: (evt) => {
+            if (!evt?.total) return;
+            setUploadProgress(Math.min(99, Math.max(5, Math.round((evt.loaded * 100) / evt.total))));
+          },
         }
       );
 
@@ -267,6 +277,7 @@ const UploadStatusModal = ({ isOpen, onClose, initialType = "image" }) => {
       }
     } finally {
       setIsSubmitting(false);
+      setUploadProgress(0);
     }
   };
 
@@ -277,6 +288,9 @@ const UploadStatusModal = ({ isOpen, onClose, initialType = "image" }) => {
         className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-xs p-4 animate-fade-in select-none"
       >
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Add to My Status"
           onClick={(e) => e.stopPropagation()}
           className="relative w-full max-w-md bg-[#111b21] text-[#e9edef] rounded-2xl shadow-2xl border border-[#202c33] overflow-hidden flex flex-col max-h-[92vh]"
         >
@@ -286,6 +300,7 @@ const UploadStatusModal = ({ isOpen, onClose, initialType = "image" }) => {
             <button
               type="button"
               onClick={onClose}
+              aria-label="Close status upload"
               className="w-8 h-8 rounded-full flex items-center justify-center text-[#8696a0] hover:text-white hover:bg-[#111b21] transition cursor-pointer"
             >
               <IoClose size={20} />
@@ -568,6 +583,21 @@ const UploadStatusModal = ({ isOpen, onClose, initialType = "image" }) => {
                 </div>
               )}
             </div>
+
+            {isSubmitting && (
+              <div className="w-full space-y-1">
+                <div className="flex justify-between text-[11px] font-semibold text-[#25d366]">
+                  <span>Uploading status...</span>
+                  <span>{uploadProgress}%</span>
+                </div>
+                <div className="w-full h-1.5 bg-[#202c33] rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-[#00a884] transition-all duration-150"
+                    style={{ width: `${uploadProgress}%` }}
+                  />
+                </div>
+              </div>
+            )}
 
             {/* Submit Action */}
             <button

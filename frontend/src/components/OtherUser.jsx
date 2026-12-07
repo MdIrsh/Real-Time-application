@@ -5,7 +5,7 @@ import { setSelectedGroup } from "../redux/groupSlice";
 import { clearUnreadCount } from "../redux/messageSlice";
 import { getAvatarUrl, handleImageError } from "../utils/avatar";
 import { IoCheckmarkDoneSharp, IoCheckmarkSharp, IoChevronForward } from "react-icons/io5";
-import { getActiveUserStatus } from "../utils/statusHelper";
+import { STATUS_TYPES } from "../utils/statusHelper";
 
 // Clean preview text for sidebar
 const formatPreviewText = (text) => {
@@ -28,17 +28,42 @@ const formatPreviewText = (text) => {
 
 const OtherUser = ({ user }) => {
   const dispatch = useDispatch();
-  const { selectedUser, onlineUsers, typingUsers, userStatuses } = useSelector((store) => store.user);
-  const { unreadCounts, lastMessages } = useSelector((store) => store.message);
+  const userId = user?._id || user?.id;
+  const isSelected = useSelector((store) => store.user.selectedUser?._id === user?._id);
+  const isConnected = useSelector(
+    (store) =>
+      userId === "meta-ai" ||
+      (Boolean(userId) &&
+        Array.isArray(store.user.onlineUsers) &&
+        store.user.onlineUsers.includes(userId))
+  );
+  const chosenStatus = useSelector((store) =>
+    userId ? store.user.userStatuses?.[userId] : undefined
+  );
+  const isUserTyping = useSelector((store) =>
+    Boolean(userId && store.user.typingUsers?.[userId])
+  );
+  const unreadCount = useSelector((store) =>
+    userId ? store.message.unreadCounts?.[userId] || 0 : 0
+  );
+  const lastMsg = useSelector((store) =>
+    userId ? store.message.lastMessages?.[userId] : undefined
+  );
 
-  const isSelected = selectedUser?._id === user?._id;
-  const activeStatus = getActiveUserStatus(user, onlineUsers, userStatuses);
-  const isOnline = activeStatus === "Online";
-  const isAway = activeStatus === "Away";
-  const isUserTyping = Boolean(typingUsers?.[user?._id]);
-
-  const unreadCount = unreadCounts?.[user?._id] || 0;
-  const lastMsg = lastMessages?.[user?._id];
+  let activeStatus = STATUS_TYPES.OFFLINE;
+  if (userId === "meta-ai") {
+    activeStatus = STATUS_TYPES.ONLINE;
+  } else if (isConnected) {
+    const chosen = chosenStatus || user?.userStatus || STATUS_TYPES.ONLINE;
+    activeStatus =
+      chosen === STATUS_TYPES.OFFLINE
+        ? STATUS_TYPES.OFFLINE
+        : chosen === STATUS_TYPES.AWAY
+        ? STATUS_TYPES.AWAY
+        : STATUS_TYPES.ONLINE;
+  }
+  const isOnline = activeStatus === STATUS_TYPES.ONLINE;
+  const isAway = activeStatus === STATUS_TYPES.AWAY;
 
   const selectedUserHandler = () => {
     dispatch(setSelectedUser(user));
@@ -72,7 +97,9 @@ const OtherUser = ({ user }) => {
       <div className="relative shrink-0">
         <img
           src={getAvatarUrl(user)}
-          alt="user-profile"
+          alt={user?.fullName || "User profile"}
+          loading="lazy"
+          decoding="async"
           className="w-12 h-12 rounded-full object-cover border border-[#1e2c4f] shadow-xs"
           onError={(e) => handleImageError(e, user?.fullName)}
         />
@@ -158,4 +185,4 @@ const OtherUser = ({ user }) => {
   );
 };
 
-export default OtherUser;
+export default React.memo(OtherUser);

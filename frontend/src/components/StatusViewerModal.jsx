@@ -63,7 +63,11 @@ const StatusViewerModal = ({ statuses = [], initialIndex = 0 }) => {
       }
       return (s.userName || "") === (selectedStatus.userName || "");
     });
-    const list = authorMatches.length > 0 ? authorMatches : [selectedStatus];
+    const oneDayMs = 24 * 60 * 60 * 1000;
+    const now = Date.now();
+    const list = (authorMatches.length > 0 ? authorMatches : [selectedStatus]).filter(
+      (s) => !s?.createdAt || now - new Date(s.createdAt).getTime() < oneDayMs
+    );
     return [...list].sort(
       (a, b) => new Date(a.createdAt || 0) - new Date(b.createdAt || 0)
     );
@@ -228,30 +232,30 @@ const StatusViewerModal = ({ statuses = [], initialIndex = 0 }) => {
     };
   }, [socket, dispatch]);
 
-  // Mark status as viewed in backend and locally (only if viewing another user's status)
+  // Mark status as viewed in backend and locally only when authorized & persisted (only if viewing another user's status)
   useEffect(() => {
     if (isViewerOpen && activeStatus && activeStatus._id && !isMyStatus) {
-      if (authUser?._id) {
-        dispatch(
-          viewStatusLocally({
-            statusId: activeStatus._id,
-            viewer: {
-              user: authUser,
-              viewedAt: new Date().toISOString(),
-            },
-          })
-        );
-      }
-      const token = localStorage.getItem("token");
       axios
         .put(
           `${BASE_URL}/api/v1/status/view/${activeStatus._id}`,
           {},
           {
             withCredentials: true,
-            headers: token ? { Authorization: `Bearer ${token}` } : {},
           }
         )
+        .then(() => {
+          if (authUser?._id) {
+            dispatch(
+              viewStatusLocally({
+                statusId: activeStatus._id,
+                viewer: {
+                  user: authUser,
+                  viewedAt: new Date().toISOString(),
+                },
+              })
+            );
+          }
+        })
         .catch(() => {});
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -274,6 +278,25 @@ const StatusViewerModal = ({ statuses = [], initialIndex = 0 }) => {
       setShowViewersSheet(false);
     }
   }, [currentIndex]);
+
+  useEffect(() => {
+    if (!isViewerOpen) return;
+    const onKeyDown = (e) => {
+      if (["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName)) return;
+      if (e.key === "Escape") {
+        if (audioPlayerRef.current) audioPlayerRef.current.pause();
+        dispatch(setIsViewerOpen(false));
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        handleNext();
+      } else if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        handlePrev();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isViewerOpen, handleNext, handlePrev, dispatch]);
 
   // Auto-advancing timer (paused when holding, viewers sheet open, typing reply, or input focused)
   useEffect(() => {
@@ -529,7 +552,12 @@ const StatusViewerModal = ({ statuses = [], initialIndex = 0 }) => {
     : null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black flex items-center justify-center select-none animate-fade-in">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Status viewer"
+      className="fixed inset-0 z-50 bg-black flex items-center justify-center select-none animate-fade-in"
+    >
       {/* 9:16 Mobile Story Player Container matching screenshot */}
       <div
         className="relative w-full max-w-[440px] h-full flex flex-col justify-between overflow-hidden shadow-2xl"
@@ -577,7 +605,8 @@ const StatusViewerModal = ({ statuses = [], initialIndex = 0 }) => {
                   if (audioPlayerRef.current) audioPlayerRef.current.pause();
                   dispatch(setIsViewerOpen(false));
                 }}
-                className="w-8 h-8 rounded-full hover:bg-white/15 text-white flex items-center justify-center transition active:scale-95 cursor-pointer shrink-0"
+                aria-label="Back to updates"
+                className="w-10 h-10 rounded-full hover:bg-white/15 text-white flex items-center justify-center transition active:scale-95 cursor-pointer shrink-0"
                 title="Back"
               >
                 <IoChevronBack size={22} />
@@ -614,7 +643,8 @@ const StatusViewerModal = ({ statuses = [], initialIndex = 0 }) => {
                   type="button"
                   onClick={handleDeleteStatus}
                   disabled={isDeletingStatus}
-                  className="w-8 h-8 rounded-full bg-black/40 hover:bg-red-900/60 text-gray-200 hover:text-red-400 flex items-center justify-center transition active:scale-95 cursor-pointer"
+                  aria-label="Delete status"
+                  className="w-9 h-9 rounded-full bg-black/40 hover:bg-red-900/60 text-gray-200 hover:text-red-400 flex items-center justify-center transition active:scale-95 cursor-pointer disabled:opacity-50"
                   title="Delete this status"
                 >
                   <IoTrashOutline size={17} />
@@ -628,7 +658,8 @@ const StatusViewerModal = ({ statuses = [], initialIndex = 0 }) => {
                     e.stopPropagation();
                     setIsMuted(!isMuted);
                   }}
-                  className="w-8 h-8 rounded-full bg-black/40 hover:bg-black/70 flex items-center justify-center transition active:scale-95 text-white cursor-pointer"
+                  aria-label={isMuted ? "Unmute status music" : "Mute status music"}
+                  className="w-9 h-9 rounded-full bg-black/40 hover:bg-black/70 flex items-center justify-center transition active:scale-95 text-white cursor-pointer"
                   title={isMuted ? "Unmute music" : "Mute music"}
                 >
                   {isMuted ? (
@@ -651,7 +682,8 @@ const StatusViewerModal = ({ statuses = [], initialIndex = 0 }) => {
                   if (audioPlayerRef.current) audioPlayerRef.current.pause();
                   dispatch(setIsViewerOpen(false));
                 }}
-                className="w-8 h-8 rounded-full bg-black/40 hover:bg-black/70 flex items-center justify-center transition active:scale-95 cursor-pointer"
+                aria-label="Close status viewer"
+                className="w-9 h-9 rounded-full bg-black/40 hover:bg-black/70 flex items-center justify-center transition active:scale-95 cursor-pointer"
               >
                 <IoClose size={20} />
               </button>

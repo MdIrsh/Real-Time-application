@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   IoClose,
   IoCall,
@@ -19,6 +19,15 @@ const CallsModal = ({ isOpen, onClose, onOpenAddModal }) => {
   const { startCall } = useCall();
   const dispatch = useDispatch();
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
   const friends = otherUsers || [];
@@ -34,8 +43,17 @@ const CallsModal = ({ isOpen, onClose, onOpenAddModal }) => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-4 animate-fade-in select-none">
-      <div className="relative w-full max-w-md bg-[#111b21] text-[#e9edef] rounded-2xl shadow-2xl border border-[#202c33] overflow-hidden flex flex-col max-h-[85vh]">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-xs p-4 animate-fade-in select-none"
+      onClick={onClose}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Calls and Video"
+        onClick={(e) => e.stopPropagation()}
+        className="relative w-full max-w-md bg-[#111b21] text-[#e9edef] rounded-2xl shadow-2xl border border-[#202c33] overflow-hidden flex flex-col max-h-[85vh]"
+      >
         {/* Header */}
         <div className="px-4 py-3.5 bg-[#202c33] border-b border-[#2a3942] flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2">
@@ -50,8 +68,10 @@ const CallsModal = ({ isOpen, onClose, onOpenAddModal }) => {
             </div>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-full flex items-center justify-center text-[#8696a0] hover:text-white hover:bg-[#2a3942] transition"
+            aria-label="Close calls modal"
+            className="w-8 h-8 rounded-full flex items-center justify-center text-[#8696a0] hover:text-white hover:bg-[#2a3942] transition cursor-pointer"
           >
             <IoClose size={20} />
           </button>

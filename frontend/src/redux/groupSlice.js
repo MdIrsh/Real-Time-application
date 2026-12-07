@@ -6,6 +6,7 @@ const groupSlice = createSlice({
     groups: [],
     selectedGroup: null,
     groupMessages: [],
+    groupPagination: { hasMore: false, nextCursor: null, loadingMore: false },
     groupUnreadCounts: {}, // { [groupId]: number }
     isCreateGroupOpen: false,
     loading: false,
@@ -44,6 +45,20 @@ const groupSlice = createSlice({
     setGroupMessages: (state, action) => {
       state.groupMessages = action.payload || [];
     },
+    setGroupPagination: (state, action) => {
+      state.groupPagination = {
+        ...state.groupPagination,
+        ...(action.payload || {}),
+      };
+    },
+    prependGroupMessages: (state, action) => {
+      const older = Array.isArray(action.payload) ? action.payload : [];
+      const existingIds = new Set(state.groupMessages.map((m) => String(m._id)));
+      const uniqueOlder = older.filter((m) => m?._id && !existingIds.has(String(m._id)));
+      if (uniqueOlder.length > 0) {
+        state.groupMessages = [...uniqueOlder, ...state.groupMessages];
+      }
+    },
     addGroupMessage: (state, action) => {
       const msg = action.payload;
       if (!msg) return;
@@ -54,7 +69,13 @@ const groupSlice = createSlice({
         (msg.groupId?._id || msg.groupId) === state.selectedGroup._id
       ) {
         // Prevent duplicate appending
-        const exists = state.groupMessages.some((m) => m._id === msg._id);
+        const exists = state.groupMessages.some(
+          (m) =>
+            (m._id && msg._id && String(m._id) === String(msg._id)) ||
+            (m.clientMessageId &&
+              msg.clientMessageId &&
+              m.clientMessageId === msg.clientMessageId)
+        );
         if (!exists) {
           state.groupMessages.push(msg);
         }
@@ -121,6 +142,44 @@ const groupSlice = createSlice({
         state.selectedGroup = { ...state.selectedGroup, ...updated };
       }
     },
+    removeGroup: (state, action) => {
+      const groupId = action.payload;
+      if (!groupId) return;
+      state.groups = state.groups.filter((g) => String(g._id) !== String(groupId));
+      if (state.selectedGroup && String(state.selectedGroup._id) === String(groupId)) {
+        state.selectedGroup = null;
+        state.groupMessages = [];
+      }
+    },
+    updateGroupMessageEdited: (state, action) => {
+      const { messageId, message, editedAt } = action.payload || {};
+      if (!messageId) return;
+      const found = state.groupMessages.find((m) => String(m._id) === String(messageId));
+      if (found) {
+        found.message = message;
+        found.editedAt = editedAt || new Date().toISOString();
+      }
+    },
+    updateGroupMessageDeleted: (state, action) => {
+      const { messageId, message, deletedAt } = action.payload || {};
+      if (!messageId) return;
+      const found = state.groupMessages.find((m) => String(m._id) === String(messageId));
+      if (found) {
+        found.message = message || "This message was deleted";
+        found.image = null;
+        found.audio = null;
+        found.file = undefined;
+        found.poll = undefined;
+        found.deletedAt = deletedAt || new Date().toISOString();
+      }
+    },
+    removeGroupMessageById: (state, action) => {
+      const targetId = action.payload;
+      if (!targetId) return;
+      state.groupMessages = state.groupMessages.filter(
+        (m) => String(m._id) !== String(targetId)
+      );
+    },
   },
 });
 
@@ -131,12 +190,18 @@ export const {
   incrementGroupUnreadCount,
   clearGroupUnreadCount,
   setGroupMessages,
+  setGroupPagination,
+  prependGroupMessages,
   addGroupMessage,
   updateGroupMessageReactions,
   updateGroupPoll,
   updateGroupPinned,
+  updateGroupMessageEdited,
+  updateGroupMessageDeleted,
+  removeGroupMessageById,
   setIsCreateGroupOpen,
   updateGroup,
+  removeGroup,
 } = groupSlice.actions;
 
 export default groupSlice.reducer;

@@ -21,8 +21,15 @@ const friendRequestSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-// Compound index to quickly find requests between sender and receiver
-friendRequestSchema.index({ sender: 1, receiver: 1 });
+// Partial unique index enforces at most one pending request per sender->receiver while indexing lookups cleanly
+friendRequestSchema.index(
+  { sender: 1, receiver: 1 },
+  {
+    name: "uniq_pending_sender_receiver",
+    unique: true,
+    partialFilterExpression: { status: "pending" },
+  }
+);
 friendRequestSchema.index({ receiver: 1, status: 1 });
 
 export const FriendRequest = mongoose.model("FriendRequest", friendRequestSchema);

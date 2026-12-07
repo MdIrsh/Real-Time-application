@@ -4,7 +4,7 @@ import axios from "axios";
 import toast from "react-hot-toast";
 import { BASE_URL } from "../config/api";
 import { compressImage } from "../utils/imageCompressor";
-import { IoCamera, IoClose } from "react-icons/io5";
+import { IoCamera, IoClose, IoEyeOutline, IoEyeOffOutline } from "react-icons/io5";
 
 const Signup = () => {
   const [user, setUser] = useState({
@@ -18,6 +18,8 @@ const Signup = () => {
   const [photoPreview, setPhotoPreview] = useState(null);
   const fileInputRef = useRef(null);
   const [loading, setLoading] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const navigate = useNavigate();
 
   const handlePhotoSelect = async (e) => {
@@ -160,61 +162,101 @@ const Signup = () => {
 
         <form onSubmit={onSubmitHandler} className="space-y-3.5">
           <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">
+            <label
+              htmlFor="signup-fullname"
+              className="block text-xs font-semibold text-gray-700 mb-1"
+            >
               Full Name
             </label>
             <input
+              id="signup-fullname"
               value={user.fullName}
               onChange={(e) => setUser({ ...user, fullName: e.target.value })}
               className="w-full px-3.5 py-2 rounded-lg border border-gray-300 !bg-white !text-[#111b21] text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/40 focus:border-emerald-500 transition-all"
               type="text"
+              autoComplete="name"
               placeholder="Full Name"
               required
             />
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">
+            <label
+              htmlFor="signup-username"
+              className="block text-xs font-semibold text-gray-700 mb-1"
+            >
               Username
             </label>
             <input
+              id="signup-username"
               value={user.username}
               onChange={(e) => setUser({ ...user, username: e.target.value })}
               className="w-full px-3.5 py-2 rounded-lg border border-gray-300 !bg-white !text-[#111b21] text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/40 focus:border-emerald-500 transition-all"
               type="text"
+              autoComplete="username"
               placeholder="Username"
               required
             />
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">
+            <label
+              htmlFor="signup-password"
+              className="block text-xs font-semibold text-gray-700 mb-1"
+            >
               Password
             </label>
-            <input
-              value={user.password}
-              onChange={(e) => setUser({ ...user, password: e.target.value })}
-              className="w-full px-3.5 py-2 rounded-lg border border-gray-300 !bg-white !text-[#111b21] text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/40 focus:border-emerald-500 transition-all"
-              type="password"
-              placeholder="Password"
-              required
-            />
+            <div className="relative">
+              <input
+                id="signup-password"
+                value={user.password}
+                onChange={(e) => setUser({ ...user, password: e.target.value })}
+                className="w-full pl-3.5 pr-10 py-2 rounded-lg border border-gray-300 !bg-white !text-[#111b21] text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/40 focus:border-emerald-500 transition-all"
+                type={showPassword ? "text" : "password"}
+                autoComplete="new-password"
+                placeholder="Password"
+                required
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-gray-500 hover:text-gray-700 transition-colors cursor-pointer"
+              >
+                {showPassword ? <IoEyeOffOutline size={17} /> : <IoEyeOutline size={17} />}
+              </button>
+            </div>
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-gray-700 mb-1">
+            <label
+              htmlFor="signup-confirm-password"
+              className="block text-xs font-semibold text-gray-700 mb-1"
+            >
               Confirm Password
             </label>
-            <input
-              value={user.confirmPassword}
-              onChange={(e) =>
-                setUser({ ...user, confirmPassword: e.target.value })
-              }
-              className="w-full px-3.5 py-2 rounded-lg border border-gray-300 !bg-white !text-[#111b21] text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/40 focus:border-emerald-500 transition-all"
-              type="password"
-              placeholder="Confirm Password"
-              required
-            />
+            <div className="relative">
+              <input
+                id="signup-confirm-password"
+                value={user.confirmPassword}
+                onChange={(e) =>
+                  setUser({ ...user, confirmPassword: e.target.value })
+                }
+                className="w-full pl-3.5 pr-10 py-2 rounded-lg border border-gray-300 !bg-white !text-[#111b21] text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500/40 focus:border-emerald-500 transition-all"
+                type={showConfirmPassword ? "text" : "password"}
+                autoComplete="new-password"
+                placeholder="Confirm Password"
+                required
+              />
+              <button
+                type="button"
+                onClick={() => setShowConfirmPassword((prev) => !prev)}
+                aria-label={showConfirmPassword ? "Hide confirm password" : "Show confirm password"}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 text-gray-500 hover:text-gray-700 transition-colors cursor-pointer"
+              >
+                {showConfirmPassword ? <IoEyeOffOutline size={17} /> : <IoEyeOutline size={17} />}
+              </button>
+            </div>
           </div>
 
           <div className="flex items-center gap-6 pt-1">

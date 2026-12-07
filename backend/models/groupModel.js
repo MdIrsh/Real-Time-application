@@ -52,4 +52,7 @@ const groupSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+groupSchema.index({ participants: 1, updatedAt: -1 });
+groupSchema.index({ admin: 1 });
+
 export const Group = mongoose.model("Group", groupSchema);

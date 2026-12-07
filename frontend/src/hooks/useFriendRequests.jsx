@@ -14,11 +14,11 @@ import { triggerMessageNotification } from "../utils/notificationService";
 
 const useFriendRequests = () => {
   const dispatch = useDispatch();
-  const { authUser } = useSelector((store) => store.user);
+  const authUserId = useSelector((store) => store.user.authUser?._id);
   const { socket } = useSelector((store) => store.socket);
 
   const fetchRequests = useCallback(async () => {
-    if (!authUser) return;
+    if (!authUserId || authUserId === "demo-user-me") return;
     try {
       axios.defaults.withCredentials = true;
       const res = await axios.get(`${BASE_URL}/api/v1/user/requests`);
@@ -28,7 +28,7 @@ const useFriendRequests = () => {
     } catch (error) {
       console.log("Error fetching friend requests:", error);
     }
-  }, [authUser, dispatch]);
+  }, [authUserId, dispatch]);
 
   useEffect(() => {
     fetchRequests();
@@ -54,6 +54,10 @@ const useFriendRequests = () => {
     const handleFriendRequestAccepted = (data) => {
       if (data?.friend) {
         dispatch(addFriend(data.friend));
+        if (data.requestId) {
+          dispatch(removeSentRequest(data.requestId));
+          dispatch(removeReceivedRequest(data.requestId));
+        }
         toast.success(`🎉 ${data.friend.fullName} accepted your request! You can now chat and call.`, {
           duration: 5000,
         });
@@ -65,14 +69,29 @@ const useFriendRequests = () => {
       }
     };
 
+    const handleFriendRequestRemoved = (data) => {
+      if (data?.requestId) {
+        dispatch(removeReceivedRequest(data.requestId));
+        dispatch(removeSentRequest(data.requestId));
+      }
+    };
+
+    const handleReconnect = () => {
+      fetchRequests();
+    };
+
     socket.on("newFriendRequest", handleNewFriendRequest);
     socket.on("friendRequestAccepted", handleFriendRequestAccepted);
+    socket.on("friendRequestRemoved", handleFriendRequestRemoved);
+    socket.on("connect", handleReconnect);
 
     return () => {
       socket.off("newFriendRequest", handleNewFriendRequest);
       socket.off("friendRequestAccepted", handleFriendRequestAccepted);
+      socket.off("friendRequestRemoved", handleFriendRequestRemoved);
+      socket.off("connect", handleReconnect);
     };
-  }, [socket, dispatch]);
+  }, [socket, dispatch, fetchRequests]);
 
   const sendRequest = async (targetUserId) => {
     try {

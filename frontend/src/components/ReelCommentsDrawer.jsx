@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { IoClose, IoSend } from "react-icons/io5";
 import { useDispatch, useSelector } from "react-redux";
 import { addReelComment } from "../redux/reelSlice";
@@ -11,6 +11,15 @@ const ReelCommentsDrawer = ({ reel, isOpen, onClose }) => {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const dispatch = useDispatch();
   const { authUser } = useSelector((store) => store.user);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen || !reel) return null;
 
@@ -51,7 +60,12 @@ const ReelCommentsDrawer = ({ reel, isOpen, onClose }) => {
       {/* Backdrop click to close */}
       <div className="absolute inset-0" onClick={onClose} />
 
-      <div className="relative w-full sm:max-w-md h-[65vh] sm:h-[550px] bg-[#1a1a1a] text-white rounded-t-3xl sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden z-10 border border-white/10 animate-slide-up">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Reel comments"
+        className="relative w-full sm:max-w-md h-[65vh] sm:h-[550px] bg-[#1a1a1a] text-white rounded-t-3xl sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden z-10 border border-white/10 animate-slide-up"
+      >
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/10 bg-[#222]">
           <div className="flex items-center gap-2">
@@ -61,8 +75,10 @@ const ReelCommentsDrawer = ({ reel, isOpen, onClose }) => {
             </span>
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1 rounded-full text-gray-400 hover:text-white hover:bg-white/10 transition"
+            aria-label="Close comments"
+            className="p-1.5 rounded-full text-gray-400 hover:text-white hover:bg-white/10 transition cursor-pointer"
           >
             <IoClose size={22} />
           </button>

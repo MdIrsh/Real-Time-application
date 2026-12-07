@@ -23,35 +23,8 @@ import { MdCallEnd } from "react-icons/md";
 import { closeGroupCall } from "../redux/groupCallSlice";
 import { getAvatarUrl, handleImageError } from "../utils/avatar";
 import { getActiveUserStatus } from "../utils/statusHelper";
+import { getIceServers, DEFAULT_STUN_CONFIG } from "../utils/iceServers";
 import toast from "react-hot-toast";
-
-const ICE_SERVERS = {
-  iceServers: [
-    { urls: "stun:stun.l.google.com:19302" },
-    { urls: "stun:stun1.l.google.com:19302" },
-    { urls: "stun:stun2.l.google.com:19302" },
-    { urls: "stun:stun3.l.google.com:19302" },
-    { urls: "stun:stun4.l.google.com:19302" },
-    { urls: "stun:stun.cloudflare.com:3478" },
-    { urls: "stun:openrelay.metered.ca:80" },
-    {
-      urls: "turn:openrelay.metered.ca:80",
-      username: "openrelay",
-      credential: "openrelay",
-    },
-    {
-      urls: "turn:openrelay.metered.ca:443",
-      username: "openrelay",
-      credential: "openrelay",
-    },
-    {
-      urls: "turn:openrelay.metered.ca:443?transport=tcp",
-      username: "openrelay",
-      credential: "openrelay",
-    },
-  ],
-  iceCandidatePoolSize: 10,
-};
 
 // Video & Audio Tile for a Remote Peer
 const RemotePeerTile = ({ peer, isPinned = false, onTogglePin, className = "" }) => {
@@ -213,6 +186,7 @@ const GroupCallModal = () => {
 
   const localVideoRef = useRef(null);
   const localStreamRef = useRef(null);
+  const iceConfigRef = useRef(DEFAULT_STUN_CONFIG);
   const peerConnectionsRef = useRef({}); // { [socketId]: RTCPeerConnection }
   const peerStreamsRef = useRef({}); // { [socketId]: MediaStream }
   const iceQueuesRef = useRef({}); // { [socketId]: RTCIceCandidateInit[] }
@@ -294,14 +268,19 @@ const GroupCallModal = () => {
         return peerConnectionsRef.current[targetSocketId];
       }
 
-      const pc = new RTCPeerConnection(ICE_SERVERS);
+      const pc = new RTCPeerConnection(iceConfigRef.current || DEFAULT_STUN_CONFIG);
       peerConnectionsRef.current[targetSocketId] = pc;
 
-      // Add local media tracks to this peer connection
-      if (localStreamRef.current) {
+      // Add local media tracks to this peer connection (or recvonly transceivers in listen-only mode)
+      if (localStreamRef.current && localStreamRef.current.getTracks().length > 0) {
         localStreamRef.current.getTracks().forEach((track) => {
           pc.addTrack(track, localStreamRef.current);
         });
+      } else if (typeof pc.addTransceiver === "function") {
+        try {
+          pc.addTransceiver("audio", { direction: "recvonly" });
+          pc.addTransceiver("video", { direction: "recvonly" });
+        } catch {}
       }
 
       // Handle remote ICE candidate
@@ -314,11 +293,26 @@ const GroupCallModal = () => {
         }
       };
 
-      // Auto-recover ICE on transient multi-peer connection drops
-      pc.oniceconnectionstatechange = () => {
-        if (pc.iceConnectionState === "failed" && typeof pc.restartIce === "function") {
+      // Auto-recover ICE + renegotiate offer on transient multi-peer connection drops
+      pc.oniceconnectionstatechange = async () => {
+        if (pc.iceConnectionState === "failed" || pc.iceConnectionState === "disconnected") {
           try {
-            pc.restartIce();
+            if (typeof pc.restartIce === "function") {
+              pc.restartIce();
+            }
+            if (
+              pc.iceConnectionState === "failed" &&
+              pc.signalingState === "stable" &&
+              socket
+            ) {
+              const offer = await pc.createOffer({ iceRestart: true });
+              await pc.setLocalDescription(offer);
+              socket.emit("groupCallSignal", {
+                toSocketId: targetSocketId,
+                signal: pc.localDescription,
+                isOffer: true,
+              });
+            }
           } catch (e) {}
         }
       };
@@ -428,14 +422,43 @@ const GroupCallModal = () => {
       setLocalStream(stream);
       setIsVideoOff(effectiveVideoOff);
 
+      if (stream) {
+        stream.getVideoTracks().forEach((track) => {
+          track.onended = () => {
+            setIsVideoOff(true);
+            toast("Camera disconnected", { icon: "📷" });
+            if (socket && activeRoomId) {
+              socket.emit("groupCallMediaState", {
+                roomId: activeRoomId,
+                isMuted: !stream.getAudioTracks().some((t) => t.enabled),
+                isVideoOff: true,
+              });
+            }
+          };
+        });
+        stream.getAudioTracks().forEach((track) => {
+          track.onended = () => {
+            setIsMuted(true);
+            toast.error("Microphone disconnected");
+          };
+        });
+      }
+
       if (localVideoRef.current && stream && !effectiveVideoOff) {
         localVideoRef.current.srcObject = stream;
+      }
+
+      iceConfigRef.current = await getIceServers();
+      if (!isMounted) {
+        if (stream) stream.getTracks().forEach((t) => t.stop());
+        return;
       }
 
       // Always join Group Call room via Socket.io so signaling completes reliably
       if (socket && activeRoomId) {
         socket.emit("joinGroupCall", {
           roomId: activeRoomId,
+          groupId: activeGroupId || null,
           user: authUserRef.current,
           isMuted: !stream,
           isVideoOff: effectiveVideoOff,
@@ -450,11 +473,19 @@ const GroupCallModal = () => {
 
     startLocalMedia();
 
-    return () => {
-      isMounted = false;
+    const handleBeforeUnload = () => {
       cleanupGroupCall();
     };
-  }, [isGroupCallOpen, activeRoomId, callType, socket, cleanupGroupCall]);
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    window.addEventListener("pagehide", handleBeforeUnload);
+
+    return () => {
+      isMounted = false;
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+      window.removeEventListener("pagehide", handleBeforeUnload);
+      cleanupGroupCall();
+    };
+  }, [isGroupCallOpen, activeRoomId, activeGroupId, callType, socket, cleanupGroupCall]);
 
   // Socket Events Listener for Group WebRTC Signaling
   useEffect(() => {
@@ -584,12 +615,32 @@ const GroupCallModal = () => {
       });
     };
 
+    const handleGroupCallError = ({ message }) => {
+      toast.error(message || "Unable to join group call.");
+      cleanupGroupCall();
+      dispatch(closeGroupCall());
+    };
+
+    const handleReconnectRejoin = () => {
+      if (socket && activeRoomId) {
+        socket.emit("joinGroupCall", {
+          roomId: activeRoomId,
+          groupId: activeGroupId || null,
+          user: authUserRef.current,
+          isMuted,
+          isVideoOff,
+        });
+      }
+    };
+
     socket.on("groupCallExistingPeers", handleExistingPeers);
     socket.on("groupCallPeerJoined", handlePeerJoined);
     socket.on("groupCallSignal", handleSignal);
     socket.on("groupCallIceCandidate", handleIceCandidate);
     socket.on("groupCallPeerMediaChanged", handlePeerMediaChanged);
     socket.on("groupCallPeerLeft", handlePeerLeft);
+    socket.on("groupCallError", handleGroupCallError);
+    socket.on("connect", handleReconnectRejoin);
 
     return () => {
       socket.off("groupCallExistingPeers", handleExistingPeers);
@@ -598,8 +649,10 @@ const GroupCallModal = () => {
       socket.off("groupCallIceCandidate", handleIceCandidate);
       socket.off("groupCallPeerMediaChanged", handlePeerMediaChanged);
       socket.off("groupCallPeerLeft", handlePeerLeft);
+      socket.off("groupCallError", handleGroupCallError);
+      socket.off("connect", handleReconnectRejoin);
     };
-  }, [socket, isGroupCallOpen, createPeerConnection]);
+  }, [socket, isGroupCallOpen, activeRoomId, activeGroupId, isMuted, isVideoOff, createPeerConnection, cleanupGroupCall, dispatch]);
 
   // Toggle Microphone Mute
   const handleToggleMute = () => {
